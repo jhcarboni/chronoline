@@ -77,6 +77,7 @@ app.UseAntiforgery();
 app.MapConfigurationEndpoints();
 app.MapIngestionEndpoints();
 app.MapTimelineEndpoints();
+app.MapDispatchOpsEndpoints();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 // Blazor admin UI

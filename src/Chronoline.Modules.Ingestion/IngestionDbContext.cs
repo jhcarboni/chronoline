@@ -29,7 +29,9 @@ public sealed class IngestionDbContext(DbContextOptions<IngestionDbContext> opti
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.DestinationSnapshotJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.ClaimedBy).HasMaxLength(200);
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            e.HasIndex(x => new { x.Status, x.ClaimedAt });
             e.HasIndex(x => x.EventId);
         });
     }

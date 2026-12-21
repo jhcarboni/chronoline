@@ -47,7 +47,7 @@ other's tables.
 | --- | --- | --- |
 | `Chronoline.Modules.Configuration` | Event types and destinations (CRUD) | schema `configuration` |
 | `Chronoline.Modules.Ingestion` | `POST /api/events`, idempotency, transactional outbox | schema `ingestion` |
-| `Chronoline.Modules.Dispatch` | Outbox worker, broker publishing, HTTP callbacks, retry, attempt history | schema `dispatch` |
+| `Chronoline.Modules.Dispatch` | Outbox worker, broker publishing, HTTP callbacks, retry, attempt history, ops dashboard service | schema `dispatch` |
 | `Chronoline.Modules.Timeline` | Timeline queries composing events + attempts | — (read model) |
 | `Chronoline.SharedKernel` | Minimal shared abstractions (clock) | — |
 | `Chronoline.Host` | ASP.NET Core host: minimal APIs + Blazor admin | — |
@@ -62,6 +62,23 @@ Key design points:
   implementation + enum value, no changes to ingestion or configuration.
 - **HTTP API**: ASP.NET Core minimal APIs. The Blazor admin (interactive
   server) talks to the same module services in-process.
+- **Multi-instance outbox claiming**: workers claim due rows with
+  `SELECT ... FOR UPDATE SKIP LOCKED`, stamping each row with the claiming
+  instance id (`ClaimedBy`/`ClaimedAt`). Only the claimer may finalize a
+  row (conditional update on `Status = Processing AND ClaimedBy = instance`).
+  A row stuck in `Processing` past the claim visibility timeout
+  (`Dispatch:ClaimVisibilityTimeoutSeconds`, default 600s — keep it above
+  the worst time to process one batch) is reclaimable, which recovers work
+  from crashed instances. Running several host instances against the same
+  database is therefore safe.
+- **Ops dashboard** (`/ops` in the admin, "Operações"): outbox counts by
+  status, oldest pending age, throughput (last hour/24h), average attempts,
+  recent errors (filterable by destination/kind) and the dead-letter queue
+  with detail (payload + attempt history), **requeue** and **discard**
+  actions. Requeue resets `Attempts` to 0 and increments `Generation`
+  (attempt history is kept); discard marks the row `Discarded`. Both are
+  conditional updates on `Status = Failed`, so concurrent operators cannot
+  double-apply them. The page auto-refreshes every 5s (toggleable).
 
 ## Running locally
 
@@ -121,6 +138,12 @@ curl http://localhost:5000/api/timeline/orders/123
 | `GET/DELETE` | `/api/configuration/event-types/{id}` | Get / delete an event type |
 | `POST` | `/api/configuration/event-types/{id}/destinations` | Add a destination |
 | `DELETE` | `/api/configuration/destinations/{id}` | Delete a destination |
+| `GET` | `/api/ops/outbox/stats` | Outbox health (counts, oldest pending, throughput) |
+| `GET` | `/api/ops/errors?take=&destination=&kind=` | Recent failed attempts |
+| `GET` | `/api/ops/dead-letters` | Dead letters (retries exhausted) |
+| `GET` | `/api/ops/dead-letters/{outboxId}` | Dead letter detail: payload + attempts |
+| `POST` | `/api/ops/dead-letters/{outboxId}/requeue` | Requeue a dead letter (409 if not Failed) |
+| `POST` | `/api/ops/dead-letters/{outboxId}/discard` | Discard a dead letter (409 if not Failed) |
 | `GET` | `/health` | Health check |
 
 ## Configuration
@@ -130,7 +153,8 @@ in real deployments):
 
 - `ConnectionStrings:Chronoline` — PostgreSQL connection string
 - `RabbitMq:*` — broker host, port, credentials, virtual host
-- `Dispatch:*` — outbox poll interval, batch size, callback timeout
+- `Dispatch:*` — outbox poll interval, batch size, callback timeout,
+  claim visibility timeout, optional stable instance id
 
 ## Tests
 
@@ -138,8 +162,11 @@ in real deployments):
 dotnet test
 ```
 
-Unit tests cover retry classification/backoff, idempotent ingestion and
-outbox queueing per destination.
+Unit tests cover retry classification/backoff, idempotent ingestion, outbox
+queueing per destination, claim ownership/stale-claim reclaim and dead-letter
+requeue/discard semantics. The `SKIP LOCKED` claim SQL itself needs a real
+PostgreSQL to exercise end-to-end (the in-memory provider uses a fallback
+path with the same semantics).
 
 ## TODOs / known limitations
 
@@ -147,10 +174,10 @@ outbox queueing per destination.
   Planned: API keys for ingestion, admin login for Blazor.
 - **EF Core migrations**: schema creation is automatic for the scaffold;
   switch to migrations before production.
-- **Outbox claiming** is single-instance friendly; multi-instance deployment
-  needs `FOR UPDATE SKIP LOCKED` claiming.
-- **Dead-letter handling**: permanently failed dispatches are recorded;
-  a requeue action in the admin UI is planned.
+- **Existing databases**: schema auto-creation does not add new columns to
+  an existing `ingestion."Outbox"` table. If you created the database with an
+  earlier scaffold, add them once:
+  `ALTER TABLE ingestion."Outbox" ADD COLUMN IF NOT EXISTS "ClaimedAt" timestamptz, ADD COLUMN IF NOT EXISTS "ClaimedBy" varchar(200), ADD COLUMN IF NOT EXISTS "Generation" integer NOT NULL DEFAULT 0;`
 - **More brokers**: Kafka/SQS implementations behind `IMessageBroker`.
 - **Payload transformation/templates** per destination: payloads are
   dispatched as received for now.

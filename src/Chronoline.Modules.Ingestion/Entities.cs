@@ -29,4 +29,13 @@ public sealed class OutboxMessage
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public string? LastError { get; set; }
+
+    /// <summary>When the current claim was taken (multi-instance claiming).</summary>
+    public DateTimeOffset? ClaimedAt { get; set; }
+
+    /// <summary>Instance id of the worker that claimed this row.</summary>
+    public string? ClaimedBy { get; set; }
+
+    /// <summary>Incremented each time a dead letter is requeued from the ops dashboard.</summary>
+    public int Generation { get; set; }
 }

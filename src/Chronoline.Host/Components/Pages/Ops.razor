@@ -1,0 +1,280 @@
+@page "/ops"
+@rendermode InteractiveServer
+@inject IOpsService OpsService
+@implements IDisposable
+
+<PageTitle>Operações — Chronoline</PageTitle>
+
+<h1>Operações</h1>
+
+<div class="card">
+    <div class="row" style="align-items:center">
+        <div>
+            <label style="display:inline">
+                <input type="checkbox" style="width:auto" @bind="_autoRefresh" /> Atualização automática (5s)
+            </label>
+        </div>
+        <div>
+            <button class="secondary" @onclick="LoadAsync">Atualizar agora</button>
+            @if (_loadedAt is not null)
+            {
+                <span class="muted"> · atualizado às @_loadedAt.Value.ToString("HH:mm:ss")</span>
+            }
+        </div>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="bad">@_error</p>
+    }
+</div>
+
+@if (_stats is not null)
+{
+    <div class="stat-grid">
+        <div class="stat"><span class="stat-value">@_stats.Pending</span><span class="badge badge-pending">Pendentes</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Processing</span><span class="badge badge-processing">Processando</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Completed</span><span class="badge badge-ok">Despachados</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Failed</span><span class="badge badge-bad">Dead letters</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Discarded</span><span class="badge">Descartados</span></div>
+        <div class="stat">
+            <span class="stat-value">@OldestPendingAge</span>
+            <span class="muted">pendente mais antigo</span>
+        </div>
+        <div class="stat">
+            <span class="stat-value">@_stats.CompletedLastHour / @_stats.CompletedLast24Hours</span>
+            <span class="muted">despachados na última hora / 24h</span>
+        </div>
+        <div class="stat">
+            <span class="stat-value">@_stats.AverageAttempts.ToString("0.00")</span>
+            <span class="muted">média de tentativas</span>
+        </div>
+    </div>
+}
+
+<div class="card">
+    <h2>Erros recentes</h2>
+    <div class="row">
+        <div>
+            <label>Destino</label>
+            <input @bind="_errorDestination" placeholder="filtrar por destino" />
+        </div>
+        <div>
+            <label>Tipo</label>
+            <select @bind="_errorKind">
+                <option value="">Todos</option>
+                <option value="@DestinationKind.Broker">Broker</option>
+                <option value="@DestinationKind.Callback">Callback</option>
+            </select>
+        </div>
+        <div>
+            <label>&nbsp;</label>
+            <button class="secondary" @onclick="LoadAsync">Filtrar</button>
+        </div>
+    </div>
+
+    @if (_errors is { Count: 0 })
+    {
+        <p class="muted">Nenhum erro registrado. 🎉</p>
+    }
+    else if (_errors is not null)
+    {
+        <table>
+            <thead>
+                <tr><th>Quando</th><th>Evento</th><th>Destino</th><th>#</th><th>Resultado</th><th>Erro</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var error in _errors)
+                {
+                    <tr>
+                        <td>@error.StartedAt.ToString("dd/MM HH:mm:ss")</td>
+                        <td><code>@error.EventId.ToString()[..8]</code></td>
+                        <td>@error.DestinationName <span class="badge">@error.Kind</span></td>
+                        <td>@error.AttemptNumber</td>
+                        <td class="bad">@(error.StatusCode is null ? "falha" : $"HTTP {error.StatusCode}")</td>
+                        <td>@error.Error</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<div class="card">
+    <h2>Dead letters (DLQ)</h2>
+    @if (_deadLetters is { Count: 0 })
+    {
+        <p class="muted">Nenhuma dead letter. 🎉</p>
+    }
+    else if (_deadLetters is not null)
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th>Falhou em</th><th>Evento</th><th>Destino</th>
+                    <th>Tentativas</th><th>Último erro</th><th>Ações</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var letter in _deadLetters)
+                {
+                    <tr>
+                        <td>@letter.FailedAt?.ToString("dd/MM HH:mm:ss")</td>
+                        <td>
+                            <strong>@letter.EventType</strong>
+                            <div class="muted">@letter.Domain / @letter.ExternalId</div>
+                        </td>
+                        <td>@letter.DestinationName <span class="badge">@letter.DestinationKind</span></td>
+                        <td>@letter.Attempts <span class="muted">(geração @letter.Generation)</span></td>
+                        <td class="bad">@letter.LastError</td>
+                        <td style="white-space:nowrap">
+                            <button class="secondary" @onclick="() => ToggleDetailAsync(letter.OutboxId)">Detalhes</button>
+                            @if (_confirmAction == (letter.OutboxId, "requeue"))
+                            {
+                                <button @onclick="() => ActAsync(letter.OutboxId, requeue: true)">Confirmar reenvio</button>
+                            }
+                            else
+                            {
+                                <button class="secondary" @onclick="() => Confirm(letter.OutboxId, true)">Reenviar</button>
+                            }
+                            @if (_confirmAction == (letter.OutboxId, "discard"))
+                            {
+                                <button class="danger" @onclick="() => ActAsync(letter.OutboxId, requeue: false)">Confirmar descarte</button>
+                            }
+                            else
+                            {
+                                <button class="danger" @onclick="() => Confirm(letter.OutboxId, false)">Descartar</button>
+                            }
+                        </td>
+                    </tr>
+                    @if (_detail?.Letter.OutboxId == letter.OutboxId)
+                    {
+                        <tr>
+                            <td colspan="6">
+                                <div class="muted">
+                                    Evento <code>@_detail.Letter.EventId</code> ·
+                                    ocorreu @_detail.Letter.OccurredAt.ToString("u") ·
+                                    criado @_detail.Letter.CreatedAt.ToString("u")
+                                </div>
+                                <pre>@_detail.Payload.GetRawText()</pre>
+                                <table>
+                                    <thead>
+                                        <tr><th>#</th><th>Início</th><th>Duração</th><th>Resultado</th><th>Detalhe</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var attempt in _detail.Attempts)
+                                        {
+                                            <tr>
+                                                <td>@attempt.AttemptNumber</td>
+                                                <td>@attempt.StartedAt.ToString("dd/MM HH:mm:ss")</td>
+                                                <td>@attempt.DurationMs ms</td>
+                                                <td class="@(attempt.Success ? "ok" : "bad")">
+                                                    @(attempt.Success ? "Sucesso" : "Falha")
+                                                    @if (attempt.StatusCode is not null)
+                                                    {
+                                                        <span>(HTTP @attempt.StatusCode)</span>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (!string.IsNullOrWhiteSpace(attempt.Error))
+                                                    {
+                                                        <div class="bad">@attempt.Error</div>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(attempt.ResponseBody))
+                                                    {
+                                                        <code>@attempt.ResponseBody</code>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private OutboxStatsDto? _stats;
+    private IReadOnlyList<OpsErrorDto>? _errors;
+    private IReadOnlyList<DeadLetterDto>? _deadLetters;
+    private DeadLetterDetailDto? _detail;
+    private (Guid, string)? _confirmAction;
+    private string _errorDestination = string.Empty;
+    private string _errorKind = string.Empty;
+    private bool _autoRefresh = true;
+    private DateTimeOffset? _loadedAt;
+    private string? _error;
+    private Timer? _timer;
+
+    private string OldestPendingAge => _stats?.OldestPendingCreatedAt is { } oldest
+        ? FormatAge(DateTimeOffset.UtcNow - oldest)
+        : "—";
+
+    private static string FormatAge(TimeSpan age) => age switch
+    {
+        { TotalSeconds: < 60 } => $"{age.TotalSeconds:0}s",
+        { TotalMinutes: < 60 } => $"{age.TotalMinutes:0}min",
+        { TotalHours: < 24 } => $"{age.TotalHours:0.0}h",
+        _ => $"{age.TotalDays:0.0}d"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _timer = new Timer(async _ =>
+        {
+            if (!_autoRefresh) return;
+            await InvokeAsync(LoadAsync);
+        }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _stats = await OpsService.GetOutboxStatsAsync();
+            var kind = Enum.TryParse<DestinationKind>(_errorKind, out var parsed)
+                ? parsed
+                : (DestinationKind?)null;
+            _errors = await OpsService.ListRecentErrorsAsync(
+                50, string.IsNullOrWhiteSpace(_errorDestination) ? null : _errorDestination, kind);
+            _deadLetters = await OpsService.ListDeadLettersAsync();
+            _loadedAt = DateTimeOffset.Now;
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Falha ao carregar operações: {ex.Message}";
+        }
+    }
+
+    private void Confirm(Guid outboxId, bool requeue) =>
+        _confirmAction = (outboxId, requeue ? "requeue" : "discard");
+
+    private async Task ToggleDetailAsync(Guid outboxId)
+    {
+        _detail = _detail?.Letter.OutboxId == outboxId
+            ? null
+            : await OpsService.GetDeadLetterAsync(outboxId);
+    }
+
+    private async Task ActAsync(Guid outboxId, bool requeue)
+    {
+        _confirmAction = null;
+        var done = requeue
+            ? await OpsService.RequeueDeadLetterAsync(outboxId)
+            : await OpsService.DiscardDeadLetterAsync(outboxId);
+        if (!done)
+            _error = "A dead letter já não estava em estado de falha (outra ação venceu a corrida).";
+        if (_detail?.Letter.OutboxId == outboxId)
+            _detail = null;
+        await LoadAsync();
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

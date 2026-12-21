@@ -20,9 +20,13 @@ public sealed class OutboxWorker(
     IClock clock,
     ILogger<OutboxWorker> logger) : BackgroundService
 {
+    private readonly string _instanceId = string.IsNullOrWhiteSpace(options.Value.InstanceId)
+        ? Truncate($"{Environment.MachineName}/{Environment.ProcessId}/{Guid.NewGuid():N}")
+        : options.Value.InstanceId;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("Chronoline dispatch worker started");
+        logger.LogInformation("Chronoline dispatch worker started (instance {InstanceId})", _instanceId);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -48,7 +52,9 @@ public sealed class OutboxWorker(
     {
         using var scope = scopeFactory.CreateScope();
         var outbox = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
-        var items = await outbox.ClaimDueAsync(options.Value.BatchSize, ct);
+        var items = await outbox.ClaimDueAsync(
+            options.Value.BatchSize, _instanceId,
+            TimeSpan.FromSeconds(options.Value.ClaimVisibilityTimeoutSeconds), ct);
 
         foreach (var item in items)
             await DispatchAsync(scope.ServiceProvider, outbox, item, ct);
@@ -132,7 +138,7 @@ public sealed class OutboxWorker(
 
         if (success)
         {
-            await outbox.MarkCompletedAsync(item.Id, ct);
+            LogIfClaimLost(await outbox.MarkCompletedAsync(item.Id, _instanceId, ct), item);
             logger.LogInformation(
                 "Dispatched event {EventId} to {Destination} on attempt {Attempt}",
                 item.EventId, destination.Name, attemptNumber);
@@ -140,18 +146,29 @@ public sealed class OutboxWorker(
         else if (retryable && RetryPolicy.CanRetry(attemptNumber, destination.MaxAttempts))
         {
             var delay = RetryPolicy.ComputeDelay(attemptNumber, destination.InitialRetryDelaySeconds);
-            await outbox.MarkRetryAsync(item.Id, clock.UtcNow + delay, error ?? "Dispatch failed.", ct);
+            LogIfClaimLost(await outbox.MarkRetryAsync(item.Id, _instanceId, clock.UtcNow + delay, error ?? "Dispatch failed.", ct), item);
             logger.LogWarning(
                 "Dispatch of event {EventId} to {Destination} will retry in {Delay} (attempt {Attempt}/{MaxAttempts})",
                 item.EventId, destination.Name, delay, attemptNumber, destination.MaxAttempts);
         }
         else
         {
-            await outbox.MarkFailedAsync(item.Id, error ?? "Dispatch failed.", ct);
+            LogIfClaimLost(await outbox.MarkFailedAsync(item.Id, _instanceId, error ?? "Dispatch failed.", ct), item);
             logger.LogError(
                 "Dispatch of event {EventId} to {Destination} failed permanently after {Attempt} attempt(s): {Error}",
                 item.EventId, destination.Name, attemptNumber, error);
         }
+    }
+
+    private static string Truncate(string value) =>
+        value.Length <= 120 ? value : value[..120];
+
+    private void LogIfClaimLost(bool finalized, OutboxItem item)
+    {
+        if (!finalized)
+            logger.LogWarning(
+                "Claim lost for outbox {OutboxId} (event {EventId}); another instance owns it now",
+                item.Id, item.EventId);
     }
 }
 

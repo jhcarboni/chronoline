@@ -71,7 +71,7 @@ public class IngestionServiceTests
         Assert.False(result.AlreadyExisted);
         Assert.Equal(2, result.DestinationsQueued);
 
-        var claimed = await service.ClaimDueAsync(10);
+        var claimed = await service.ClaimDueAsync(10, "test-instance", TimeSpan.FromMinutes(10));
         Assert.Equal(2, claimed.Count);
         Assert.Contains(claimed, x => x.Destination.Kind == DestinationKind.Broker);
         Assert.Contains(claimed, x => x.Destination.Kind == DestinationKind.Callback);
@@ -105,6 +105,81 @@ public class IngestionServiceTests
 
         var timeline = await service.GetTimelineAsync("orders", "123");
         Assert.Single(timeline);
-        Assert.Single(await service.ClaimDueAsync(10));
+        Assert.Single(await service.ClaimDueAsync(10, "test-instance", TimeSpan.FromMinutes(10)));
+    }
+
+    [Fact]
+    public async Task Claimed_items_are_not_claimed_again_until_claim_goes_stale()
+    {
+        var service = CreateService([BrokerDestination()]);
+        await service.RegisterAsync(Request());
+
+        var first = await service.ClaimDueAsync(10, "instance-a", TimeSpan.FromMinutes(10));
+        Assert.Single(first);
+
+        // Another instance sees nothing while the claim is fresh.
+        Assert.Empty(await service.ClaimDueAsync(10, "instance-b", TimeSpan.FromMinutes(10)));
+
+        // With a zero visibility timeout the claim is stale and reclaimable.
+        var reclaimed = await service.ClaimDueAsync(10, "instance-b", TimeSpan.Zero);
+        Assert.Single(reclaimed);
+        Assert.Equal(first[0].Id, reclaimed[0].Id);
+    }
+
+    [Fact]
+    public async Task Only_the_claiming_instance_can_finalize()
+    {
+        var service = CreateService([BrokerDestination()]);
+        await service.RegisterAsync(Request());
+        var claimed = await service.ClaimDueAsync(10, "instance-a", TimeSpan.FromMinutes(10));
+
+        Assert.False(await service.MarkCompletedAsync(claimed[0].Id, "instance-b"));
+        Assert.True(await service.MarkCompletedAsync(claimed[0].Id, "instance-a"));
+
+        var stats = await service.GetStatsAsync();
+        Assert.Equal(1, stats.Completed);
+        Assert.Equal(0, stats.Pending);
+    }
+
+    [Fact]
+    public async Task Dead_letter_requeue_resets_attempts_and_bumps_generation()
+    {
+        var service = CreateService([BrokerDestination()]);
+        await service.RegisterAsync(Request());
+        var claimed = await service.ClaimDueAsync(10, "instance-a", TimeSpan.FromMinutes(10));
+        Assert.True(await service.MarkFailedAsync(claimed[0].Id, "instance-a", "boom"));
+
+        var deadLetters = await service.ListDeadLettersAsync();
+        Assert.Single(deadLetters);
+        Assert.Equal("boom", deadLetters[0].LastError);
+        Assert.Equal(0, deadLetters[0].Generation);
+
+        Assert.True(await service.RequeueDeadLetterAsync(claimed[0].Id));
+        // Second requeue loses the race: no longer Failed.
+        Assert.False(await service.RequeueDeadLetterAsync(claimed[0].Id));
+
+        var reclaimed = await service.ClaimDueAsync(10, "instance-a", TimeSpan.FromMinutes(10));
+        Assert.Single(reclaimed);
+        Assert.Equal(0, reclaimed[0].Attempts);
+        Assert.Equal(1, reclaimed[0].Generation);
+    }
+
+    [Fact]
+    public async Task Dead_letter_discard_is_conditional_on_failed_state()
+    {
+        var service = CreateService([BrokerDestination()]);
+        await service.RegisterAsync(Request());
+        var claimed = await service.ClaimDueAsync(10, "instance-a", TimeSpan.FromMinutes(10));
+
+        // Still Processing: discard must not apply.
+        Assert.False(await service.DiscardDeadLetterAsync(claimed[0].Id));
+
+        Assert.True(await service.MarkFailedAsync(claimed[0].Id, "instance-a", "boom"));
+        Assert.True(await service.DiscardDeadLetterAsync(claimed[0].Id));
+        Assert.False(await service.DiscardDeadLetterAsync(claimed[0].Id));
+
+        var stats = await service.GetStatsAsync();
+        Assert.Equal(1, stats.Discarded);
+        Assert.Equal(0, stats.Failed);
     }
 }
