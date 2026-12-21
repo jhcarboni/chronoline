@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Chronoline.SharedKernel/Chronoline.SharedKernel.csproj" />
+    <Project Path="src/Chronoline.Modules.Configuration/Chronoline.Modules.Configuration.csproj" />
+    <Project Path="src/Chronoline.Modules.Ingestion/Chronoline.Modules.Ingestion.csproj" />
+    <Project Path="src/Chronoline.Modules.Dispatch/Chronoline.Modules.Dispatch.csproj" />
+    <Project Path="src/Chronoline.Modules.Timeline/Chronoline.Modules.Timeline.csproj" />
+    <Project Path="src/Chronoline.Host/Chronoline.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Chronoline.Tests/Chronoline.Tests.csproj" />
+  </Folder>
+</Solution>

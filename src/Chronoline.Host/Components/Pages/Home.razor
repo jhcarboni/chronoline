@@ -1,0 +1,35 @@
+@page "/"
+
+<PageTitle>Chronoline</PageTitle>
+
+<h1>Chronoline</h1>
+<p>
+    Chronoline registers events from any domain — origin domain, external entity id,
+    timestamp and an arbitrary JSON payload — keeps them as a queryable
+    <strong>timeline</strong>, and immediately dispatches each event to the destinations
+    configured for its type: a message broker (RabbitMQ) or an HTTP callback with
+    smart retry and a full attempt history.
+</p>
+
+<div class="card">
+    <h2>Quick start</h2>
+    <ol>
+        <li>Go to <a href="/event-types">Event types</a> and create a type, e.g. domain <code>orders</code>, name <code>order.paid</code>.</li>
+        <li>Add a destination: a broker destination (exchange + routing key) or a callback URL.</li>
+        <li>Register an event:</li>
+    </ol>
+    <pre>curl -X POST http://localhost:5000/api/events \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-123-paid" \
+  -d '{
+    "domain": "orders",
+    "externalId": "123",
+    "eventType": "order.paid",
+    "occurredAt": "2026-12-21T18:00:00Z",
+    "payload": { "amount": 199.90, "currency": "BRL" }
+  }'</pre>
+    <p class="muted">
+        Then open the <a href="/timeline">Timeline</a> for domain <code>orders</code> and
+        external id <code>123</code> to see the event and every dispatch attempt.
+    </p>
+</div>

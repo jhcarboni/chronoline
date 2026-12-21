@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Chronoline.Modules.Dispatch</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.*" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" />
+    <PackageReference Include="RabbitMQ.Client" Version="7.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Chronoline.SharedKernel\Chronoline.SharedKernel.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Configuration\Chronoline.Modules.Configuration.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Ingestion\Chronoline.Modules.Ingestion.csproj" />
+  </ItemGroup>
+</Project>

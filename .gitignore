@@ -1,0 +1,49 @@
+## .NET
+bin/
+obj/
+out/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+build/
+bld/
+[Ll]og/
+[Ll]ogs/
+
+## Visual Studio / Rider / VS Code
+.vs/
+.idea/
+.vscode/
+*.swp
+*~
+
+## Test results
+[Tt]est[Rr]esult*/
+coverage*.xml
+coverage*.json
+
+## NuGet
+*.nupkg
+*.snupkg
+packages/
+
+## Environment / secrets
+.env
+appsettings.*.local.json
+secrets.json
+
+## OS
+.DS_Store
+Thumbs.db

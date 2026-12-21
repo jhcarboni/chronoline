@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Chronoline.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Chronoline.SharedKernel\Chronoline.SharedKernel.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Configuration\Chronoline.Modules.Configuration.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Ingestion\Chronoline.Modules.Ingestion.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Dispatch\Chronoline.Modules.Dispatch.csproj" />
+    <ProjectReference Include="..\Chronoline.Modules.Timeline\Chronoline.Modules.Timeline.csproj" />
+  </ItemGroup>
+</Project>

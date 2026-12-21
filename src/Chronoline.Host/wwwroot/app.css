@@ -1,0 +1,59 @@
+:root {
+    --bg: #0f1115;
+    --panel: #181c23;
+    --border: #2a303c;
+    --text: #e6e9ef;
+    --muted: #9aa4b2;
+    --accent: #f97316;
+    --ok: #22c55e;
+    --bad: #ef4444;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.layout { max-width: 960px; margin: 0 auto; padding: 0 1rem 2rem; }
+
+header {
+    display: flex; align-items: center; gap: 2rem;
+    padding: 1rem 0; border-bottom: 1px solid var(--border);
+}
+.brand { font-size: 1.4rem; font-weight: 700; color: var(--accent); text-decoration: none; }
+nav a { color: var(--text); text-decoration: none; margin-right: 1rem; }
+nav a:hover { color: var(--accent); }
+
+main { padding: 1.5rem 0; }
+footer { color: var(--muted); font-size: .85rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+
+.card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1rem;
+}
+.muted { color: var(--muted); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+code, pre { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+pre { background: #0b0d10; border: 1px solid var(--border); border-radius: 8px; padding: .75rem; overflow-x: auto; }
+
+label { display: block; margin: .6rem 0 .25rem; color: var(--muted); font-size: .9rem; }
+input, select, textarea {
+    width: 100%; padding: .5rem .6rem; border-radius: 8px;
+    border: 1px solid var(--border); background: #0b0d10; color: var(--text);
+}
+button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: .55rem 1rem; cursor: pointer; font-weight: 600; margin-top: .8rem;
+}
+button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+button.danger { background: transparent; border: 1px solid var(--bad); color: var(--bad); padding: .3rem .7rem; margin-top: 0; }
+.row { display: flex; gap: 1rem; flex-wrap: wrap; }
+.row > div { flex: 1 1 200px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+.badge { border: 1px solid var(--border); border-radius: 999px; padding: .1rem .55rem; font-size: .8rem; }

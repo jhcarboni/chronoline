@@ -1,0 +1,97 @@
+@page "/timeline"
+@rendermode InteractiveServer
+@inject ITimelineService TimelineService
+
+<PageTitle>Timeline — Chronoline</PageTitle>
+
+<h1>Timeline</h1>
+
+<div class="card">
+    <div class="row">
+        <div>
+            <label>Domain</label>
+            <input @bind="_domain" placeholder="orders" />
+        </div>
+        <div>
+            <label>External id</label>
+            <input @bind="_externalId" placeholder="123" />
+        </div>
+    </div>
+    <button @onclick="SearchAsync">Load timeline</button>
+</div>
+
+@if (_searched && _entries is { Count: 0 })
+{
+    <p class="muted">No events for this domain + external id yet.</p>
+}
+else if (_entries is not null)
+{
+    @foreach (var entry in _entries)
+    {
+        <div class="card">
+            <strong>@entry.Event.EventType</strong>
+            <span class="muted">
+                · occurred @entry.Event.OccurredAt.ToString("u")
+                · received @entry.Event.ReceivedAt.ToString("u")
+            </span>
+            <pre>@entry.Event.Payload.GetRawText()</pre>
+
+            @if (entry.Attempts.Count == 0)
+            {
+                <p class="muted">No dispatch attempts (no destinations configured, or still queued).</p>
+            }
+            else
+            {
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Destination</th><th>#</th><th>Started</th>
+                            <th>Duration</th><th>Result</th><th>Detail</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var attempt in entry.Attempts)
+                        {
+                            <tr>
+                                <td>@attempt.DestinationName <span class="badge">@attempt.Kind</span></td>
+                                <td>@attempt.AttemptNumber</td>
+                                <td>@attempt.StartedAt.ToString("HH:mm:ss")</td>
+                                <td>@attempt.DurationMs ms</td>
+                                <td class="@(attempt.Success ? "ok" : "bad")">
+                                    @(attempt.Success ? "Success" : "Failed")
+                                    @if (attempt.StatusCode is not null)
+                                    {
+                                        <span>(HTTP @attempt.StatusCode)</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (!string.IsNullOrWhiteSpace(attempt.Error))
+                                    {
+                                        <div class="bad">@attempt.Error</div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(attempt.ResponseBody))
+                                    {
+                                        <code>@attempt.ResponseBody</code>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    }
+}
+
+@code {
+    private string _domain = string.Empty;
+    private string _externalId = string.Empty;
+    private bool _searched;
+    private IReadOnlyList<TimelineEntryDto>? _entries;
+
+    private async Task SearchAsync()
+    {
+        _searched = true;
+        _entries = await TimelineService.GetTimelineAsync(_domain.Trim(), _externalId.Trim());
+    }
+}

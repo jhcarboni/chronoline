@@ -1,0 +1,227 @@
+@page "/event-types"
+@rendermode InteractiveServer
+@inject IConfigurationService Configuration
+
+<PageTitle>Event types — Chronoline</PageTitle>
+
+<h1>Event types</h1>
+
+@if (_error is not null)
+{
+    <div class="card bad">@_error</div>
+}
+
+<div class="card">
+    <h2>New event type</h2>
+    <div class="row">
+        <div>
+            <label>Domain</label>
+            <input @bind="_newDomain" placeholder="orders" />
+        </div>
+        <div>
+            <label>Name</label>
+            <input @bind="_newName" placeholder="order.paid" />
+        </div>
+        <div>
+            <label>Description</label>
+            <input @bind="_newDescription" placeholder="Optional" />
+        </div>
+    </div>
+    <button @onclick="CreateEventTypeAsync">Create event type</button>
+</div>
+
+@if (_eventTypes is null)
+{
+    <p class="muted">Loading…</p>
+}
+else if (_eventTypes.Count == 0)
+{
+    <p class="muted">No event types yet. Create the first one above.</p>
+}
+else
+{
+    @foreach (var type in _eventTypes)
+    {
+        <div class="card">
+            <div class="row" style="align-items:center">
+                <div>
+                    <strong>@type.Domain</strong> / <strong>@type.Name</strong>
+                    @if (!string.IsNullOrWhiteSpace(type.Description))
+                    {
+                        <div class="muted">@type.Description</div>
+                    }
+                </div>
+                <div style="flex:0">
+                    <button class="danger" @onclick="() => DeleteEventTypeAsync(type.Id)">Delete</button>
+                </div>
+            </div>
+
+            @if (type.Destinations.Count == 0)
+            {
+                <p class="muted">No destinations — events of this type are only recorded.</p>
+            }
+            else
+            {
+                <table>
+                    <thead>
+                        <tr><th>Destination</th><th>Kind</th><th>Target</th><th>Retry</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in type.Destinations)
+                        {
+                            <tr>
+                                <td>@d.Name</td>
+                                <td><span class="badge">@d.Kind</span></td>
+                                <td>
+                                    @if (d.Kind == DestinationKind.Broker)
+                                    {
+                                        <code>@d.Broker · @(string.IsNullOrEmpty(d.Exchange) ? "(default)" : d.Exchange) → @d.RoutingKey</code>
+                                    }
+                                    else
+                                    {
+                                        <code>@d.HttpMethod @d.Url</code>
+                                    }
+                                </td>
+                                <td>@d.MaxAttempts attempt(s)</td>
+                                <td>
+                                    <button class="danger" @onclick="() => DeleteDestinationAsync(d.Id)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            <h3>Add destination</h3>
+            <div class="row">
+                <div>
+                    <label>Name</label>
+                    <input @bind="_destinationName" placeholder="billing-queue" />
+                </div>
+                <div>
+                    <label>Kind</label>
+                    <select @bind="_destinationKind">
+                        <option value="@DestinationKind.Broker">Broker (RabbitMQ)</option>
+                        <option value="@DestinationKind.Callback">HTTP callback</option>
+                    </select>
+                </div>
+                <div>
+                    <label>Max attempts</label>
+                    <input type="number" min="1" max="20" @bind="_maxAttempts" />
+                </div>
+            </div>
+            @if (_destinationKind == DestinationKind.Broker)
+            {
+                <div class="row">
+                    <div>
+                        <label>Exchange (empty = default)</label>
+                        <input @bind="_exchange" placeholder="chronoline.events" />
+                    </div>
+                    <div>
+                        <label>Routing key</label>
+                        <input @bind="_routingKey" placeholder="orders.order.paid" />
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="row">
+                    <div>
+                        <label>Callback URL</label>
+                        <input @bind="_url" placeholder="https://example.com/hooks/order-paid" />
+                    </div>
+                    <div>
+                        <label>Auth header name (optional)</label>
+                        <input @bind="_authHeaderName" placeholder="Authorization" />
+                    </div>
+                    <div>
+                        <label>Auth header value (optional)</label>
+                        <input type="password" @bind="_authHeaderValue" placeholder="Bearer …" />
+                    </div>
+                </div>
+            }
+            <button class="secondary" @onclick="() => AddDestinationAsync(type.Id)">Add destination</button>
+        </div>
+    }
+}
+
+@code {
+    private IReadOnlyList<EventTypeDto>? _eventTypes;
+    private string? _error;
+
+    private string _newDomain = string.Empty;
+    private string _newName = string.Empty;
+    private string? _newDescription;
+
+    private string _destinationName = string.Empty;
+    private DestinationKind _destinationKind = DestinationKind.Broker;
+    private int _maxAttempts = 5;
+    private string? _exchange;
+    private string? _routingKey;
+    private string? _url;
+    private string? _authHeaderName;
+    private string? _authHeaderValue;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _eventTypes = await Configuration.ListEventTypesAsync();
+    }
+
+    private async Task CreateEventTypeAsync()
+    {
+        _error = null;
+        try
+        {
+            await Configuration.CreateEventTypeAsync(new CreateEventTypeRequest(_newDomain, _newName, _newDescription));
+            _newDomain = _newName = string.Empty;
+            _newDescription = null;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task DeleteEventTypeAsync(Guid id)
+    {
+        await Configuration.DeleteEventTypeAsync(id);
+        await ReloadAsync();
+    }
+
+    private async Task AddDestinationAsync(Guid eventTypeId)
+    {
+        _error = null;
+        try
+        {
+            var request = new CreateDestinationRequest(
+                Name: _destinationName,
+                Kind: _destinationKind,
+                Broker: _destinationKind == DestinationKind.Broker ? BrokerKind.RabbitMq : null,
+                Exchange: _exchange,
+                RoutingKey: _routingKey,
+                Url: _url,
+                HttpMethod: "POST",
+                Headers: null,
+                AuthHeaderName: _authHeaderName,
+                AuthHeaderValue: _authHeaderValue,
+                MaxAttempts: _maxAttempts);
+            await Configuration.AddDestinationAsync(eventTypeId, request);
+            _destinationName = string.Empty;
+            _exchange = _routingKey = _url = _authHeaderName = _authHeaderValue = null;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task DeleteDestinationAsync(Guid destinationId)
+    {
+        await Configuration.DeleteDestinationAsync(destinationId);
+        await ReloadAsync();
+    }
+}
