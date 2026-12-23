@@ -182,4 +182,111 @@ public class IngestionServiceTests
         Assert.Equal(1, stats.Discarded);
         Assert.Equal(0, stats.Failed);
     }
+
+    [Fact]
+    public async Task Idempotency_key_is_trimmed_on_register_and_replay()
+    {
+        var service = CreateService([BrokerDestination()]);
+
+        var first = await service.RegisterAsync(Request("  order-123-paid  "));
+        var second = await service.RegisterAsync(Request("order-123-paid"));
+
+        Assert.False(first.AlreadyExisted);
+        Assert.True(second.AlreadyExisted);
+        Assert.Equal(first.EventId, second.EventId);
+    }
+
+    [Fact]
+    public async Task Idempotency_key_concurrent_unique_violation_returns_winning_event()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var winnerId = Guid.NewGuid();
+        var interceptor = new InjectingDbUpdateExceptionInterceptor(() =>
+        {
+            var seedOptions = new DbContextOptionsBuilder<IngestionDbContext>()
+                .UseInMemoryDatabase(dbName)
+                .Options;
+            using var seedDb = new IngestionDbContext(seedOptions);
+            seedDb.Events.Add(new EventRecord
+            {
+                Id = winnerId,
+                Domain = "orders",
+                ExternalId = "123",
+                EventType = "order.paid",
+                OccurredAt = DateTimeOffset.UtcNow,
+                ReceivedAt = DateTimeOffset.UtcNow,
+                PayloadJson = """{"amount":199.90}""",
+                IdempotencyKey = "race-key"
+            });
+            seedDb.SaveChanges();
+
+            return new DbUpdateException(
+                "duplicate key",
+                new Npgsql.PostgresException(
+                    "duplicate key value violates unique constraint",
+                    "ERROR",
+                    "ERROR",
+                    Npgsql.PostgresErrorCodes.UniqueViolation));
+        });
+
+        var options = new DbContextOptionsBuilder<IngestionDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .AddInterceptors(interceptor)
+            .Options;
+        await using var db = new IngestionDbContext(options);
+        var service = new IngestionService(
+            db,
+            new FakeConfigurationService([BrokerDestination()]),
+            new SystemClock(),
+            NullLogger<IngestionService>.Instance);
+
+        var result = await service.RegisterAsync(Request("race-key"));
+
+        Assert.True(result.AlreadyExisted);
+        Assert.Equal(winnerId, result.EventId);
+        Assert.Equal(0, result.DestinationsQueued);
+        Assert.Empty(db.ChangeTracker.Entries());
+        Assert.Empty(await service.ClaimDueAsync(10, "test-instance", TimeSpan.FromMinutes(10)));
+    }
+
+    [Fact]
+    public async Task Non_unique_db_update_exception_is_not_swallowed()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var interceptor = new InjectingDbUpdateExceptionInterceptor(() =>
+            new DbUpdateException("transient db failure", new InvalidOperationException("boom")));
+
+        var options = new DbContextOptionsBuilder<IngestionDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .AddInterceptors(interceptor)
+            .Options;
+        await using var db = new IngestionDbContext(options);
+        var service = new IngestionService(
+            db,
+            new FakeConfigurationService([BrokerDestination()]),
+            new SystemClock(),
+            NullLogger<IngestionService>.Instance);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => service.RegisterAsync(Request("some-key")));
+    }
+
+    private sealed class InjectingDbUpdateExceptionInterceptor(Func<DbUpdateException> exceptionFactory)
+        : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private bool _triggered;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_triggered)
+            {
+                _triggered = true;
+                throw exceptionFactory();
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
 }

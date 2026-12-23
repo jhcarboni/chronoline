@@ -93,8 +93,9 @@ dotnet run --project src/Chronoline.Host
 ```
 
 Then open the URL printed in the console (default `http://localhost:5000`).
-Schemas/tables are created automatically on first run (scaffold convenience —
-see TODOs).
+EF Core migrations for each module schema (`configuration`, `ingestion`,
+`dispatch`) are applied automatically on startup when `Database:AutoMigrate`
+is `true` (default).
 
 ### Try it
 
@@ -152,9 +153,34 @@ curl http://localhost:5000/api/timeline/orders/123
 in real deployments):
 
 - `ConnectionStrings:Chronoline` — PostgreSQL connection string
+- `Database:AutoMigrate` — apply EF Core migrations on startup (default `true`;
+  set to `false` if running migrations out-of-band in production)
 - `RabbitMq:*` — broker host, port, credentials, virtual host
 - `Dispatch:*` — outbox poll interval, batch size, callback timeout,
-  claim visibility timeout, optional stable instance id
+  claim visibility timeout, max degree of parallelism per batch, optional stable instance id
+
+### Database migrations
+
+Each write module owns its schema and its own `__EFMigrationsHistory` table.
+To add a new migration or generate an idempotent SQL script:
+
+```bash
+# Example for Ingestion (swap context/project for Configuration or Dispatch)
+dotnet ef migrations add <Name> \
+  --context IngestionDbContext \
+  --project src/Chronoline.Modules.Ingestion \
+  --startup-project src/Chronoline.Host \
+  --output-dir Migrations
+
+dotnet ef migrations script --idempotent \
+  --context IngestionDbContext \
+  --project src/Chronoline.Modules.Ingestion \
+  --startup-project src/Chronoline.Host
+```
+
+If you have an older local database created before EF Core migrations were
+introduced, recreate the local Postgres volume (`docker compose down -v && docker compose up -d`)
+or baseline the `__EFMigrationsHistory` tables per schema.
 
 ## Tests
 
@@ -162,22 +188,17 @@ in real deployments):
 dotnet test
 ```
 
-Unit tests cover retry classification/backoff, idempotent ingestion, outbox
-queueing per destination, claim ownership/stale-claim reclaim and dead-letter
-requeue/discard semantics. The `SKIP LOCKED` claim SQL itself needs a real
-PostgreSQL to exercise end-to-end (the in-memory provider uses a fallback
-path with the same semantics).
+Unit tests cover retry classification/backoff, idempotent ingestion (including
+concurrent unique-index conflict recovery), outbox queueing per destination,
+claim ownership/stale-claim reclaim, dead-letter requeue/discard semantics, and
+parallel outbox batch dispatch. The `SKIP LOCKED` claim SQL itself needs a real
+PostgreSQL to exercise end-to-end (the in-memory provider uses a fallback path
+with the same semantics).
 
 ## TODOs / known limitations
 
 - **Authentication/authorization**: none yet — do not expose publicly.
   Planned: API keys for ingestion, admin login for Blazor.
-- **EF Core migrations**: schema creation is automatic for the scaffold;
-  switch to migrations before production.
-- **Existing databases**: schema auto-creation does not add new columns to
-  an existing `ingestion."Outbox"` table. If you created the database with an
-  earlier scaffold, add them once:
-  `ALTER TABLE ingestion."Outbox" ADD COLUMN IF NOT EXISTS "ClaimedAt" timestamptz, ADD COLUMN IF NOT EXISTS "ClaimedBy" varchar(200), ADD COLUMN IF NOT EXISTS "Generation" integer NOT NULL DEFAULT 0;`
 - **More brokers**: Kafka/SQS implementations behind `IMessageBroker`.
 - **Payload transformation/templates** per destination: payloads are
   dispatched as received for now.

@@ -12,7 +12,9 @@ public static class ConfigurationModule
     public static IServiceCollection AddConfigurationModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddDbContext<ConfigurationDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("Chronoline")));
+            options.UseNpgsql(
+                configuration.GetConnectionString("Chronoline"),
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "configuration")));
         services.AddScoped<IConfigurationService, ConfigurationService>();
         return services;
     }

@@ -3,6 +3,7 @@ using Chronoline.Modules.Configuration;
 using Chronoline.SharedKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Chronoline.Modules.Ingestion;
 
@@ -22,18 +23,21 @@ public sealed class IngestionService(
 
         var domain = request.Domain.Trim();
         var eventType = request.EventType.Trim();
+        var idempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+            ? null
+            : request.IdempotencyKey.Trim();
         var now = clock.UtcNow;
 
-        if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
+        if (idempotencyKey is not null)
         {
             var existing = await db.Events
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.IdempotencyKey == request.IdempotencyKey, ct);
+                .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
                 logger.LogInformation(
                     "Idempotent replay for key {IdempotencyKey}; returning event {EventId}",
-                    request.IdempotencyKey, existing.Id);
+                    idempotencyKey, existing.Id);
                 return new RegisterEventResult(existing.Id, AlreadyExisted: true, DestinationsQueued: 0);
             }
         }
@@ -51,7 +55,7 @@ public sealed class IngestionService(
             PayloadJson = request.Payload.ValueKind == JsonValueKind.Undefined
                 ? "{}"
                 : request.Payload.GetRawText(),
-            IdempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey
+            IdempotencyKey = idempotencyKey
         };
         db.Events.Add(record);
 
@@ -70,7 +74,29 @@ public sealed class IngestionService(
             });
         }
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (idempotencyKey is not null && IsUniqueViolation(ex))
+        {
+            // Another concurrent request with the same Idempotency-Key won the
+            // unique index race. Detach our failed entities and return the winner.
+            db.ChangeTracker.Clear();
+
+            var existing = await db.Events
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
+            if (existing is not null)
+            {
+                logger.LogInformation(
+                    "Concurrent idempotent replay for key {IdempotencyKey}; returning event {EventId}",
+                    idempotencyKey, existing.Id);
+                return new RegisterEventResult(existing.Id, AlreadyExisted: true, DestinationsQueued: 0);
+            }
+
+            throw;
+        }
 
         logger.LogInformation(
             "Registered event {EventId} {Domain}/{EventType} for external id {ExternalId}; {DestinationCount} destination(s) queued",
@@ -384,6 +410,9 @@ public sealed class IngestionService(
 
     private bool IsNpgsql =>
         db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     private static EventDto ToDto(EventRecord e) => new(
         e.Id, e.Domain, e.ExternalId, e.EventType, e.OccurredAt, e.ReceivedAt,

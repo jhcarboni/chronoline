@@ -34,6 +34,9 @@ public sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> option
             e.Property(x => x.DestinationName).HasMaxLength(200).IsRequired();
             e.HasIndex(x => x.EventId);
             e.HasIndex(x => x.OutboxMessageId);
+            e.HasIndex(x => x.StartedAt)
+                .IsDescending()
+                .HasFilter("\"Success\" = false");
         });
     }
 }

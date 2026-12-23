@@ -32,6 +32,8 @@ public sealed class IngestionDbContext(DbContextOptions<IngestionDbContext> opti
             e.Property(x => x.ClaimedBy).HasMaxLength(200);
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => new { x.Status, x.ClaimedAt });
+            e.HasIndex(x => new { x.Status, x.CompletedAt });
+            e.HasIndex(x => new { x.Status, x.CreatedAt });
             e.HasIndex(x => x.EventId);
         });
     }

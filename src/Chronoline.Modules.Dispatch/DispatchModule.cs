@@ -13,7 +13,9 @@ public static class DispatchModule
     public static IServiceCollection AddDispatchModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddDbContext<DispatchDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("Chronoline")));
+            options.UseNpgsql(
+                configuration.GetConnectionString("Chronoline"),
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "dispatch")));
 
         services.Configure<RabbitMqOptions>(configuration.GetSection(RabbitMqOptions.SectionName));
         services.Configure<DispatchOptions>(configuration.GetSection(DispatchOptions.SectionName));

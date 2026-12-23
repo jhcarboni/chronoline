@@ -23,46 +23,20 @@ builder.Services.AddRazorComponents()
 
 var app = builder.Build();
 
-// Scaffold convenience: create each module's schema/tables if missing.
-// (EnsureCreated alone does not work with several contexts sharing one
-// database: only the first context would create its tables.)
-// TODO: replace with EF Core migrations before production use.
-using (var scope = app.Services.CreateScope())
+// Apply EF Core migrations for each module's schema unless disabled (e.g. when
+// migrations are applied out-of-band in production) or running design-time tools.
+if (!EF.IsDesignTime && app.Configuration.GetValue("Database:AutoMigrate", defaultValue: true))
 {
-    var moduleSchemas = new (Type ContextType, string Schema)[]
+    using var scope = app.Services.CreateScope();
+    var contexts = new DbContext[]
     {
-        (typeof(ConfigurationDbContext), "configuration"),
-        (typeof(IngestionDbContext), "ingestion"),
-        (typeof(DispatchDbContext), "dispatch")
+        scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(),
+        scope.ServiceProvider.GetRequiredService<IngestionDbContext>(),
+        scope.ServiceProvider.GetRequiredService<DispatchDbContext>()
     };
 
-    foreach (var (contextType, schema) in moduleSchemas)
-    {
-        var context = (DbContext)scope.ServiceProvider.GetRequiredService(contextType);
-        var connection = context.Database.GetDbConnection();
-        await connection.OpenAsync();
-        try
-        {
-            await using var check = connection.CreateCommand();
-            check.CommandText = "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = @schema";
-            var parameter = check.CreateParameter();
-            parameter.ParameterName = "@schema";
-            parameter.Value = schema;
-            check.Parameters.Add(parameter);
-            var exists = Convert.ToInt64(await check.ExecuteScalarAsync()) > 0;
-
-            if (!exists)
-            {
-                await using var create = connection.CreateCommand();
-                create.CommandText = context.Database.GenerateCreateScript();
-                await create.ExecuteNonQueryAsync();
-            }
-        }
-        finally
-        {
-            await connection.CloseAsync();
-        }
-    }
+    foreach (var context in contexts)
+        await context.Database.MigrateAsync();
 }
 
 if (!app.Environment.IsDevelopment())

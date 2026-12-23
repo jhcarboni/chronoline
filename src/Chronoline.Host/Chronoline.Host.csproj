@@ -3,6 +3,12 @@
     <RootNamespace>Chronoline.Host</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.*">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Chronoline.SharedKernel\Chronoline.SharedKernel.csproj" />
     <ProjectReference Include="..\Chronoline.Modules.Configuration\Chronoline.Modules.Configuration.csproj" />
     <ProjectReference Include="..\Chronoline.Modules.Ingestion\Chronoline.Modules.Ingestion.csproj" />

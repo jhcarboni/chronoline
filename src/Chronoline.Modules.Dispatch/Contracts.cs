@@ -59,6 +59,9 @@ public sealed class DispatchOptions
 
     /// <summary>Optional stable instance id; defaults to machine/process based.</summary>
     public string? InstanceId { get; set; }
+
+    /// <summary>Maximum number of claimed outbox items dispatched concurrently within a batch.</summary>
+    public int MaxDegreeOfParallelism { get; set; } = 4;
 }
 
 /// <summary>One failed dispatch attempt, for the ops error list.</summary>

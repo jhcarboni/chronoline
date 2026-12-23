@@ -1,7 +1,7 @@
 @page "/ops"
 @rendermode InteractiveServer
 @inject IOpsService OpsService
-@implements IDisposable
+@implements IAsyncDisposable
 
 <PageTitle>Operações — Chronoline</PageTitle>
 
@@ -198,6 +198,9 @@
 </div>
 
 @code {
+    private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _opsGate = new(1, 1);
+
     private OutboxStatsDto? _stats;
     private IReadOnlyList<OpsErrorDto>? _errors;
     private IReadOnlyList<DeadLetterDto>? _deadLetters;
@@ -208,7 +211,7 @@
     private bool _autoRefresh = true;
     private DateTimeOffset? _loadedAt;
     private string? _error;
-    private Timer? _timer;
+    private Task? _refreshLoop;
 
     private string OldestPendingAge => _stats?.OldestPendingCreatedAt is { } oldest
         ? FormatAge(DateTimeOffset.UtcNow - oldest)
@@ -225,31 +228,69 @@
     protected override async Task OnInitializedAsync()
     {
         await LoadAsync();
-        _timer = new Timer(async _ =>
+        _refreshLoop = RunAutoRefreshAsync(_cts.Token);
+    }
+
+    private async Task RunAutoRefreshAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
         {
-            if (!_autoRefresh) return;
-            await InvokeAsync(LoadAsync);
-        }, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                if (!_autoRefresh || _opsGate.CurrentCount == 0)
+                    continue;
+
+                await InvokeAsync(LoadAsync);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Component is being disposed.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Circuit disposed before InvokeAsync ran.
+        }
     }
 
     private async Task LoadAsync()
     {
+        var ct = _cts.Token;
+        if (!await TryEnterGateAsync(ct)) return;
+        try
+        {
+            await LoadCoreAsync(ct);
+        }
+        finally
+        {
+            _opsGate.Release();
+        }
+    }
+
+    private async Task LoadCoreAsync(CancellationToken ct)
+    {
         try
         {
             _error = null;
-            _stats = await OpsService.GetOutboxStatsAsync();
+            _stats = await OpsService.GetOutboxStatsAsync(ct);
             var kind = Enum.TryParse<DestinationKind>(_errorKind, out var parsed)
                 ? parsed
                 : (DestinationKind?)null;
             _errors = await OpsService.ListRecentErrorsAsync(
-                50, string.IsNullOrWhiteSpace(_errorDestination) ? null : _errorDestination, kind);
-            _deadLetters = await OpsService.ListDeadLettersAsync();
+                50, string.IsNullOrWhiteSpace(_errorDestination) ? null : _errorDestination, kind, ct);
+            _deadLetters = await OpsService.ListDeadLettersAsync(ct: ct);
             _loadedAt = DateTimeOffset.Now;
             StateHasChanged();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Component disposed while loading.
         }
         catch (Exception ex)
         {
             _error = $"Falha ao carregar operações: {ex.Message}";
+            StateHasChanged();
         }
     }
 
@@ -258,23 +299,95 @@
 
     private async Task ToggleDetailAsync(Guid outboxId)
     {
-        _detail = _detail?.Letter.OutboxId == outboxId
-            ? null
-            : await OpsService.GetDeadLetterAsync(outboxId);
+        if (_detail?.Letter.OutboxId == outboxId)
+        {
+            _detail = null;
+            return;
+        }
+
+        var ct = _cts.Token;
+        if (!await TryEnterGateAsync(ct)) return;
+        try
+        {
+            _detail = await OpsService.GetDeadLetterAsync(outboxId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _error = $"Falha ao carregar detalhes: {ex.Message}";
+        }
+        finally
+        {
+            _opsGate.Release();
+        }
     }
 
     private async Task ActAsync(Guid outboxId, bool requeue)
     {
         _confirmAction = null;
-        var done = requeue
-            ? await OpsService.RequeueDeadLetterAsync(outboxId)
-            : await OpsService.DiscardDeadLetterAsync(outboxId);
-        if (!done)
-            _error = "A dead letter já não estava em estado de falha (outra ação venceu a corrida).";
-        if (_detail?.Letter.OutboxId == outboxId)
-            _detail = null;
-        await LoadAsync();
+        var ct = _cts.Token;
+        if (!await TryEnterGateAsync(ct)) return;
+        try
+        {
+            var done = requeue
+                ? await OpsService.RequeueDeadLetterAsync(outboxId, ct)
+                : await OpsService.DiscardDeadLetterAsync(outboxId, ct);
+            if (_detail?.Letter.OutboxId == outboxId)
+                _detail = null;
+            await LoadCoreAsync(ct);
+            if (!done)
+            {
+                _error = "A dead letter já não estava em estado de falha (outra ação venceu a corrida).";
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _error = $"Falha ao executar ação: {ex.Message}";
+            StateHasChanged();
+        }
+        finally
+        {
+            _opsGate.Release();
+        }
     }
 
-    public void Dispose() => _timer?.Dispose();
+    private async Task<bool> TryEnterGateAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _opsGate.WaitAsync(ct);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _cts.CancelAsync();
+        if (_refreshLoop is not null)
+        {
+            try
+            {
+                await _refreshLoop;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+        _cts.Dispose();
+        _opsGate.Dispose();
+    }
 }

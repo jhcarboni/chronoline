@@ -1,0 +1,25 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Error — Chronoline</PageTitle>
+
+<h1>Something went wrong</h1>
+
+<div class="card">
+    <p class="bad">An unexpected error occurred while processing your request.</p>
+    @if (!string.IsNullOrEmpty(_requestId))
+    {
+        <p class="muted">Request ID: <code>@_requestId</code></p>
+    }
+    <p><a href="/">Back to home</a></p>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? _requestId;
+
+    protected override void OnInitialized() =>
+        _requestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

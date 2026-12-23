@@ -48,16 +48,43 @@ public sealed class OutboxWorker(
         }
     }
 
-    private async Task<int> ProcessBatchAsync(CancellationToken ct)
+    public async Task<int> ProcessBatchAsync(CancellationToken ct)
     {
-        using var scope = scopeFactory.CreateScope();
-        var outbox = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
-        var items = await outbox.ClaimDueAsync(
-            options.Value.BatchSize, _instanceId,
-            TimeSpan.FromSeconds(options.Value.ClaimVisibilityTimeoutSeconds), ct);
+        IReadOnlyList<OutboxItem> items;
+        await using (var claimScope = scopeFactory.CreateAsyncScope())
+        {
+            var outbox = claimScope.ServiceProvider.GetRequiredService<IOutboxStore>();
+            items = await outbox.ClaimDueAsync(
+                options.Value.BatchSize, _instanceId,
+                TimeSpan.FromSeconds(options.Value.ClaimVisibilityTimeoutSeconds), ct);
+        }
 
-        foreach (var item in items)
-            await DispatchAsync(scope.ServiceProvider, outbox, item, ct);
+        if (items.Count == 0) return 0;
+
+        var maxParallelism = Math.Max(1, options.Value.MaxDegreeOfParallelism);
+        if (maxParallelism == 1 || items.Count == 1)
+        {
+            foreach (var item in items)
+            {
+                await using var itemScope = scopeFactory.CreateAsyncScope();
+                var outbox = itemScope.ServiceProvider.GetRequiredService<IOutboxStore>();
+                await DispatchAsync(itemScope.ServiceProvider, outbox, item, ct);
+            }
+        }
+        else
+        {
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = maxParallelism,
+                CancellationToken = ct
+            };
+            await Parallel.ForEachAsync(items, parallelOptions, async (item, token) =>
+            {
+                await using var itemScope = scopeFactory.CreateAsyncScope();
+                var outbox = itemScope.ServiceProvider.GetRequiredService<IOutboxStore>();
+                await DispatchAsync(itemScope.ServiceProvider, outbox, item, token);
+            });
+        }
 
         return items.Count;
     }

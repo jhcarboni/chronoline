@@ -12,7 +12,9 @@ public static class IngestionModule
     public static IServiceCollection AddIngestionModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddDbContext<IngestionDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("Chronoline")));
+            options.UseNpgsql(
+                configuration.GetConnectionString("Chronoline"),
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "ingestion")));
         services.AddScoped<IngestionService>();
         services.AddScoped<IEventIngestionService>(sp => sp.GetRequiredService<IngestionService>());
         services.AddScoped<IEventQuery>(sp => sp.GetRequiredService<IngestionService>());
