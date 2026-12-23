@@ -1,4 +1,5 @@
 using Chronoline.Host.Components;
+using Chronoline.Host.Health;
 using Chronoline.Host.Security;
 using Chronoline.Modules.Configuration;
 using Chronoline.Modules.Dispatch;
@@ -21,6 +22,9 @@ builder.Services.AddConfigurationModule(builder.Configuration);
 builder.Services.AddIngestionModule(builder.Configuration);
 builder.Services.AddDispatchModule(builder.Configuration);
 builder.Services.AddTimelineModule();
+
+// Health checks (/health, /health/live, /health/ready)
+builder.Services.AddChronolineHealthChecks(builder.Configuration);
 
 // Blazor admin
 builder.Services.AddRazorComponents()
@@ -79,7 +83,7 @@ app.MapConfigurationEndpoints();
 app.MapIngestionEndpoints();
 app.MapTimelineEndpoints();
 app.MapDispatchOpsEndpoints();
-app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+app.MapChronolineHealthChecks();
 
 // Blazor admin UI
 app.MapRazorComponents<App>()

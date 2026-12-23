@@ -1,0 +1,241 @@
+@inject IConfigurationService Configuration
+
+<div style="border-top:1px solid var(--border);margin-top:.8rem;padding-top:.8rem">
+    <h3>@(IsEdit ? $"Edit destination: {Existing!.Name}" : "Add destination")</h3>
+
+    @if (_error is not null)
+    {
+        <p class="bad">@_error</p>
+    }
+
+    <div class="row">
+        <div>
+            <label>Name</label>
+            <input @bind="_name" placeholder="billing-queue" />
+        </div>
+        <div>
+            <label>Kind</label>
+            @if (IsEdit)
+            {
+                <div style="padding:.5rem 0"><span class="badge">@_kind</span></div>
+            }
+            else
+            {
+                <select @bind="_kind">
+                    <option value="@DestinationKind.Broker">Broker (RabbitMQ)</option>
+                    <option value="@DestinationKind.Callback">HTTP callback</option>
+                </select>
+            }
+        </div>
+        <div>
+            <label>Max attempts</label>
+            <input type="number" min="1" max="20" @bind="_maxAttempts" />
+        </div>
+        <div>
+            <label>Initial retry delay (s)</label>
+            <input type="number" min="1" max="3600" @bind="_initialRetryDelaySeconds" />
+        </div>
+    </div>
+
+    @if (_kind == DestinationKind.Broker)
+    {
+        <div class="row">
+            <div>
+                <label>Exchange (empty = default)</label>
+                <input @bind="_exchange" placeholder="chronoline.events" />
+            </div>
+            <div>
+                <label>Routing key</label>
+                <input @bind="_routingKey" placeholder="orders.order.paid" />
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="row">
+            <div style="flex:0 0 130px">
+                <label>HTTP method</label>
+                <select @bind="_httpMethod">
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                    <option value="GET">GET</option>
+                </select>
+            </div>
+            <div>
+                <label>Callback URL</label>
+                <input @bind="_url" placeholder="https://example.com/hooks/order-paid" />
+            </div>
+        </div>
+        <div class="row">
+            <div>
+                <label>Custom headers (optional, one <code>Name: value</code> per line)</label>
+                <textarea rows="2" @bind="_headersText" placeholder="X-Source: chronoline"></textarea>
+            </div>
+        </div>
+        <div class="row">
+            <div>
+                <label>Auth header name (optional)</label>
+                <input @bind="_authHeaderName" placeholder="Authorization" disabled="@_clearAuthHeader" />
+            </div>
+            <div>
+                <label>Auth header value @(IsEdit && Existing!.HasAuthHeaderValue ? "(leave blank to keep current)" : "(optional)")</label>
+                <input type="password" @bind="_authHeaderValue" placeholder="@(IsEdit && Existing!.HasAuthHeaderValue ? "•••••••• (unchanged)" : "Bearer …")" disabled="@_clearAuthHeader" />
+            </div>
+        </div>
+        @if (IsEdit && Existing!.HasAuthHeaderValue)
+        {
+            <label style="display:inline-flex;align-items:center;gap:.4rem;color:var(--muted)">
+                <input type="checkbox" style="width:auto" @bind="_clearAuthHeader" />
+                Remove existing auth header
+            </label>
+        }
+    }
+
+    <div style="display:flex;gap:.5rem;align-items:center">
+        <button @onclick="SaveAsync">@(IsEdit ? "Save changes" : "Add destination")</button>
+        <button class="secondary" @onclick="CancelAsync">Cancel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid EventTypeId { get; set; }
+    [Parameter] public DestinationDto? Existing { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private bool IsEdit => Existing is not null;
+
+    private string _name = string.Empty;
+    private DestinationKind _kind = DestinationKind.Broker;
+    private int _maxAttempts = 5;
+    private int _initialRetryDelaySeconds = 5;
+    private string? _exchange;
+    private string? _routingKey;
+    private string _httpMethod = "POST";
+    private string? _url;
+    private string _headersText = string.Empty;
+    private string? _authHeaderName;
+    private string? _authHeaderValue;
+    private bool _clearAuthHeader;
+    private string? _error;
+
+    private Guid? _loadedExistingId;
+
+    protected override void OnParametersSet()
+    {
+        if (Existing is not null && _loadedExistingId != Existing.Id)
+        {
+            _loadedExistingId = Existing.Id;
+            _name = Existing.Name;
+            _kind = Existing.Kind;
+            _maxAttempts = Existing.MaxAttempts;
+            _initialRetryDelaySeconds = Existing.InitialRetryDelaySeconds;
+            _exchange = Existing.Exchange;
+            _routingKey = Existing.RoutingKey;
+            _httpMethod = Existing.HttpMethod ?? "POST";
+            _url = Existing.Url;
+            _headersText = Existing.Headers is { Count: > 0 }
+                ? string.Join('\n', Existing.Headers.Select(kv => $"{kv.Key}: {kv.Value}"))
+                : string.Empty;
+            _authHeaderName = Existing.AuthHeaderName;
+            _authHeaderValue = null;
+            _clearAuthHeader = false;
+            _error = null;
+        }
+        else if (Existing is null && _loadedExistingId is not null)
+        {
+            _loadedExistingId = null;
+            Reset();
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        try
+        {
+            var headers = ParseHeadersText(_headersText);
+
+            if (IsEdit)
+            {
+                await Configuration.UpdateDestinationAsync(Existing!.Id, new UpdateDestinationRequest(
+                    Name: _name,
+                    Broker: _kind == DestinationKind.Broker ? BrokerKind.RabbitMq : null,
+                    Exchange: _kind == DestinationKind.Broker ? (_exchange ?? string.Empty) : null,
+                    RoutingKey: _kind == DestinationKind.Broker ? _routingKey : null,
+                    Url: _kind == DestinationKind.Callback ? _url : null,
+                    HttpMethod: _kind == DestinationKind.Callback ? _httpMethod : null,
+                    Headers: _kind == DestinationKind.Callback ? headers : null,
+                    ClearHeaders: _kind == DestinationKind.Callback && headers.Count == 0,
+                    AuthHeaderName: _kind == DestinationKind.Callback && !_clearAuthHeader ? (_authHeaderName ?? string.Empty) : null,
+                    AuthHeaderValue: _kind == DestinationKind.Callback && !_clearAuthHeader && !string.IsNullOrWhiteSpace(_authHeaderValue)
+                        ? _authHeaderValue
+                        : null,
+                    ClearAuthHeader: _clearAuthHeader,
+                    MaxAttempts: _maxAttempts,
+                    InitialRetryDelaySeconds: _initialRetryDelaySeconds));
+            }
+            else
+            {
+                await Configuration.AddDestinationAsync(EventTypeId, new CreateDestinationRequest(
+                    Name: _name,
+                    Kind: _kind,
+                    Broker: _kind == DestinationKind.Broker ? BrokerKind.RabbitMq : null,
+                    Exchange: _exchange,
+                    RoutingKey: _routingKey,
+                    Url: _url,
+                    HttpMethod: _httpMethod,
+                    Headers: headers.Count > 0 ? headers : null,
+                    AuthHeaderName: _authHeaderName,
+                    AuthHeaderValue: _authHeaderValue,
+                    MaxAttempts: _maxAttempts,
+                    InitialRetryDelaySeconds: _initialRetryDelaySeconds));
+                Reset();
+            }
+
+            await OnSaved.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private Task CancelAsync() => OnCancel.InvokeAsync();
+
+    private void Reset()
+    {
+        _name = string.Empty;
+        _kind = DestinationKind.Broker;
+        _maxAttempts = 5;
+        _initialRetryDelaySeconds = 5;
+        _exchange = _routingKey = _url = _authHeaderName = _authHeaderValue = null;
+        _httpMethod = "POST";
+        _headersText = string.Empty;
+        _clearAuthHeader = false;
+        _error = null;
+    }
+
+    private static Dictionary<string, string> ParseHeadersText(string raw)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(raw))
+            return result;
+
+        foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var sep = line.IndexOf(':');
+            if (sep <= 0)
+                throw new ArgumentException($"Invalid header line '{line}'. Expected 'Name: value'.");
+            var key = line[..sep].Trim();
+            var value = line[(sep + 1)..].Trim();
+            if (string.IsNullOrEmpty(key))
+                throw new ArgumentException($"Invalid header line '{line}'. Header name cannot be empty.");
+            result[key] = value;
+        }
+
+        return result;
+    }
+}

@@ -4,22 +4,22 @@
 @inject IOpsService OpsService
 @implements IAsyncDisposable
 
-<PageTitle>Operações — Chronoline</PageTitle>
+<PageTitle>Operations — Chronoline</PageTitle>
 
-<h1>Operações</h1>
+<h1>Operations</h1>
 
 <div class="card">
     <div class="row" style="align-items:center">
         <div>
             <label style="display:inline">
-                <input type="checkbox" style="width:auto" @bind="_autoRefresh" /> Atualização automática (5s)
+                <input type="checkbox" style="width:auto" @bind="_autoRefresh" /> Auto-refresh (5s)
             </label>
         </div>
         <div>
-            <button class="secondary" @onclick="LoadAsync">Atualizar agora</button>
+            <button class="secondary" @onclick="LoadAsync">Refresh now</button>
             @if (_loadedAt is not null)
             {
-                <span class="muted"> · atualizado às @_loadedAt.Value.ToString("HH:mm:ss")</span>
+                <span class="muted"> · updated at @_loadedAt.Value.ToString("HH:mm:ss")</span>
             }
         </div>
     </div>
@@ -32,66 +32,66 @@
 @if (_stats is not null)
 {
     <div class="stat-grid">
-        <div class="stat"><span class="stat-value">@_stats.Pending</span><span class="badge badge-pending">Pendentes</span></div>
-        <div class="stat"><span class="stat-value">@_stats.Processing</span><span class="badge badge-processing">Processando</span></div>
-        <div class="stat"><span class="stat-value">@_stats.Completed</span><span class="badge badge-ok">Despachados</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Pending</span><span class="badge badge-pending">Pending</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Processing</span><span class="badge badge-processing">Processing</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Completed</span><span class="badge badge-ok">Dispatched</span></div>
         <div class="stat"><span class="stat-value">@_stats.Failed</span><span class="badge badge-bad">Dead letters</span></div>
-        <div class="stat"><span class="stat-value">@_stats.Discarded</span><span class="badge">Descartados</span></div>
+        <div class="stat"><span class="stat-value">@_stats.Discarded</span><span class="badge">Discarded</span></div>
         <div class="stat">
             <span class="stat-value">@OldestPendingAge</span>
-            <span class="muted">pendente mais antigo</span>
+            <span class="muted">oldest pending</span>
         </div>
         <div class="stat">
             <span class="stat-value">@_stats.CompletedLastHour / @_stats.CompletedLast24Hours</span>
-            <span class="muted">despachados na última hora / 24h</span>
+            <span class="muted">dispatched last hour / 24h</span>
         </div>
         <div class="stat">
             <span class="stat-value">@_stats.AverageAttempts.ToString("0.00")</span>
-            <span class="muted">média de tentativas</span>
+            <span class="muted">average attempts</span>
         </div>
     </div>
 }
 
 <div class="card">
-    <h2>Erros recentes</h2>
+    <h2>Recent errors</h2>
     <div class="row">
         <div>
-            <label>Destino</label>
-            <input @bind="_errorDestination" placeholder="filtrar por destino" />
+            <label>Destination</label>
+            <input @bind="_errorDestination" placeholder="filter by destination" />
         </div>
         <div>
-            <label>Tipo</label>
+            <label>Kind</label>
             <select @bind="_errorKind">
-                <option value="">Todos</option>
+                <option value="">All</option>
                 <option value="@DestinationKind.Broker">Broker</option>
                 <option value="@DestinationKind.Callback">Callback</option>
             </select>
         </div>
         <div>
             <label>&nbsp;</label>
-            <button class="secondary" @onclick="LoadAsync">Filtrar</button>
+            <button class="secondary" @onclick="LoadAsync">Filter</button>
         </div>
     </div>
 
     @if (_errors is { Count: 0 })
     {
-        <p class="muted">Nenhum erro registrado. 🎉</p>
+        <p class="muted">No errors recorded.</p>
     }
     else if (_errors is not null)
     {
         <table>
             <thead>
-                <tr><th>Quando</th><th>Evento</th><th>Destino</th><th>#</th><th>Resultado</th><th>Erro</th></tr>
+                <tr><th>When</th><th>Event</th><th>Destination</th><th>#</th><th>Result</th><th>Error</th></tr>
             </thead>
             <tbody>
                 @foreach (var error in _errors)
                 {
                     <tr>
-                        <td>@error.StartedAt.ToString("dd/MM HH:mm:ss")</td>
+                        <td>@error.StartedAt.ToString("MM/dd HH:mm:ss")</td>
                         <td><code>@error.EventId.ToString()[..8]</code></td>
                         <td>@error.DestinationName <span class="badge">@error.Kind</span></td>
                         <td>@error.AttemptNumber</td>
-                        <td class="bad">@(error.StatusCode is null ? "falha" : $"HTTP {error.StatusCode}")</td>
+                        <td class="bad">@(error.StatusCode is null ? "failed" : $"HTTP {error.StatusCode}")</td>
                         <td>@error.Error</td>
                     </tr>
                 }
@@ -104,46 +104,46 @@
     <h2>Dead letters (DLQ)</h2>
     @if (_deadLetters is { Count: 0 })
     {
-        <p class="muted">Nenhuma dead letter. 🎉</p>
+        <p class="muted">No dead letters.</p>
     }
     else if (_deadLetters is not null)
     {
         <table>
             <thead>
                 <tr>
-                    <th>Falhou em</th><th>Evento</th><th>Destino</th>
-                    <th>Tentativas</th><th>Último erro</th><th>Ações</th>
+                    <th>Failed at</th><th>Event</th><th>Destination</th>
+                    <th>Attempts</th><th>Last error</th><th>Actions</th>
                 </tr>
             </thead>
             <tbody>
                 @foreach (var letter in _deadLetters)
                 {
                     <tr>
-                        <td>@letter.FailedAt?.ToString("dd/MM HH:mm:ss")</td>
+                        <td>@letter.FailedAt?.ToString("MM/dd HH:mm:ss")</td>
                         <td>
                             <strong>@letter.EventType</strong>
                             <div class="muted">@letter.Domain / @letter.ExternalId</div>
                         </td>
                         <td>@letter.DestinationName <span class="badge">@letter.DestinationKind</span></td>
-                        <td>@letter.Attempts <span class="muted">(geração @letter.Generation)</span></td>
+                        <td>@letter.Attempts <span class="muted">(gen @letter.Generation)</span></td>
                         <td class="bad">@letter.LastError</td>
                         <td style="white-space:nowrap">
-                            <button class="secondary" @onclick="() => ToggleDetailAsync(letter.OutboxId)">Detalhes</button>
+                            <button class="secondary" @onclick="() => ToggleDetailAsync(letter.OutboxId)">Details</button>
                             @if (_confirmAction == (letter.OutboxId, "requeue"))
                             {
-                                <button @onclick="() => ActAsync(letter.OutboxId, requeue: true)">Confirmar reenvio</button>
+                                <button @onclick="() => ActAsync(letter.OutboxId, requeue: true)">Confirm requeue</button>
                             }
                             else
                             {
-                                <button class="secondary" @onclick="() => Confirm(letter.OutboxId, true)">Reenviar</button>
+                                <button class="secondary" @onclick="() => Confirm(letter.OutboxId, true)">Requeue</button>
                             }
                             @if (_confirmAction == (letter.OutboxId, "discard"))
                             {
-                                <button class="danger" @onclick="() => ActAsync(letter.OutboxId, requeue: false)">Confirmar descarte</button>
+                                <button class="danger" @onclick="() => ActAsync(letter.OutboxId, requeue: false)">Confirm discard</button>
                             }
                             else
                             {
-                                <button class="danger" @onclick="() => Confirm(letter.OutboxId, false)">Descartar</button>
+                                <button class="danger" @onclick="() => Confirm(letter.OutboxId, false)">Discard</button>
                             }
                         </td>
                     </tr>
@@ -152,24 +152,24 @@
                         <tr>
                             <td colspan="6">
                                 <div class="muted">
-                                    Evento <code>@_detail.Letter.EventId</code> ·
-                                    ocorreu @_detail.Letter.OccurredAt.ToString("u") ·
-                                    criado @_detail.Letter.CreatedAt.ToString("u")
+                                    Event <code>@_detail.Letter.EventId</code> ·
+                                    occurred @_detail.Letter.OccurredAt.ToString("u") ·
+                                    created @_detail.Letter.CreatedAt.ToString("u")
                                 </div>
                                 <pre>@_detail.Payload.GetRawText()</pre>
                                 <table>
                                     <thead>
-                                        <tr><th>#</th><th>Início</th><th>Duração</th><th>Resultado</th><th>Detalhe</th></tr>
+                                        <tr><th>#</th><th>Started</th><th>Duration</th><th>Result</th><th>Detail</th></tr>
                                     </thead>
                                     <tbody>
                                         @foreach (var attempt in _detail.Attempts)
                                         {
                                             <tr>
                                                 <td>@attempt.AttemptNumber</td>
-                                                <td>@attempt.StartedAt.ToString("dd/MM HH:mm:ss")</td>
+                                                <td>@attempt.StartedAt.ToString("MM/dd HH:mm:ss")</td>
                                                 <td>@attempt.DurationMs ms</td>
                                                 <td class="@(attempt.Success ? "ok" : "bad")">
-                                                    @(attempt.Success ? "Sucesso" : "Falha")
+                                                    @(attempt.Success ? "Success" : "Failed")
                                                     @if (attempt.StatusCode is not null)
                                                     {
                                                         <span>(HTTP @attempt.StatusCode)</span>
@@ -221,7 +221,7 @@
     private static string FormatAge(TimeSpan age) => age switch
     {
         { TotalSeconds: < 60 } => $"{age.TotalSeconds:0}s",
-        { TotalMinutes: < 60 } => $"{age.TotalMinutes:0}min",
+        { TotalMinutes: < 60 } => $"{age.TotalMinutes:0}m",
         { TotalHours: < 24 } => $"{age.TotalHours:0.0}h",
         _ => $"{age.TotalDays:0.0}d"
     };
@@ -290,7 +290,7 @@
         }
         catch (Exception ex)
         {
-            _error = $"Falha ao carregar operações: {ex.Message}";
+            _error = $"Failed to load operations: {ex.Message}";
             StateHasChanged();
         }
     }
@@ -317,7 +317,7 @@
         }
         catch (Exception ex)
         {
-            _error = $"Falha ao carregar detalhes: {ex.Message}";
+            _error = $"Failed to load dead letter details: {ex.Message}";
         }
         finally
         {
@@ -340,7 +340,7 @@
             await LoadCoreAsync(ct);
             if (!done)
             {
-                _error = "A dead letter já não estava em estado de falha (outra ação venceu a corrida).";
+                _error = "Dead letter is no longer in Failed state (another action won the race).";
                 StateHasChanged();
             }
         }
@@ -349,7 +349,7 @@
         }
         catch (Exception ex)
         {
-            _error = $"Falha ao executar ação: {ex.Message}";
+            _error = $"Failed to execute action: {ex.Message}";
             StateHasChanged();
         }
         finally

@@ -21,6 +21,7 @@ public static class IngestionModule
         services.AddScoped<IEventQuery>(sp => sp.GetRequiredService<IngestionService>());
         services.AddScoped<IOutboxStore>(sp => sp.GetRequiredService<IngestionService>());
         services.AddScoped<IOutboxOpsStore>(sp => sp.GetRequiredService<IngestionService>());
+        services.AddScoped<IOutboxRetentionStore>(sp => sp.GetRequiredService<IngestionService>());
         return services;
     }
 

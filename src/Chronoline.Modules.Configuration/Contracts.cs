@@ -77,6 +77,10 @@ public sealed record DestinationDto(
 
 public sealed record CreateEventTypeRequest(string Domain, string Name, string? Description);
 
+public sealed record UpdateEventTypeRequest(
+    string? Description = null,
+    bool? IsActive = null);
+
 public sealed record CreateDestinationRequest(
     string Name,
     DestinationKind Kind,
@@ -91,14 +95,32 @@ public sealed record CreateDestinationRequest(
     int MaxAttempts = 5,
     int InitialRetryDelaySeconds = 5);
 
+public sealed record UpdateDestinationRequest(
+    string? Name = null,
+    bool? IsActive = null,
+    BrokerKind? Broker = null,
+    string? Exchange = null,
+    string? RoutingKey = null,
+    string? Url = null,
+    string? HttpMethod = null,
+    IReadOnlyDictionary<string, string>? Headers = null,
+    bool ClearHeaders = false,
+    string? AuthHeaderName = null,
+    string? AuthHeaderValue = null,
+    bool ClearAuthHeader = false,
+    int? MaxAttempts = null,
+    int? InitialRetryDelaySeconds = null);
+
 /// <summary>Public contract of the Configuration module.</summary>
 public interface IConfigurationService
 {
     Task<IReadOnlyList<EventTypeDto>> ListEventTypesAsync(CancellationToken ct = default);
     Task<EventTypeDto?> GetEventTypeAsync(Guid id, CancellationToken ct = default);
     Task<EventTypeDto> CreateEventTypeAsync(CreateEventTypeRequest request, CancellationToken ct = default);
+    Task<EventTypeDto?> UpdateEventTypeAsync(Guid id, UpdateEventTypeRequest request, CancellationToken ct = default);
     Task<bool> DeleteEventTypeAsync(Guid id, CancellationToken ct = default);
     Task<DestinationDto?> AddDestinationAsync(Guid eventTypeId, CreateDestinationRequest request, CancellationToken ct = default);
+    Task<DestinationDto?> UpdateDestinationAsync(Guid destinationId, UpdateDestinationRequest request, CancellationToken ct = default);
     Task<bool> DeleteDestinationAsync(Guid destinationId, CancellationToken ct = default);
 
     /// <summary>Active destinations configured for a domain + event type name.</summary>

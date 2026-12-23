@@ -14,8 +14,7 @@ namespace Chronoline.IntegrationTests;
 
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder()
-        .WithImage("postgres:17-alpine")
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("chronoline_test")
         .WithUsername("chronoline")
         .WithPassword("chronoline")
@@ -297,6 +296,19 @@ public class PostgreSqlIntegrationTests(PostgresFixture fixture) : IClassFixture
             Assert.True(await svc.RevokeAsync(validated.Id));
             Assert.False(await svc.RevokeAsync(validated.Id));
             Assert.Null(await svc.ValidateAsync(bootstrapKey));
+        }
+
+        // PurgeAsync ExecuteDeleteAsync on real PostgreSQL deletes old Discarded rows while preserving active/DLQ rows.
+        await using (var cfgDb = fixture.CreateConfigDb())
+        await using (var ingDb = fixture.CreateIngestionDb())
+        {
+            var svc = CreateIngestionService(ingDb, cfgDb);
+            var purged = await svc.PurgeAsync(
+                completedBefore: null,
+                discardedBefore: DateTimeOffset.UtcNow.AddMinutes(1),
+                batchSize: 100);
+            Assert.True(purged >= 1);
+            Assert.Null(await ingDb.Outbox.AsNoTracking().FirstOrDefaultAsync(x => x.Id == outboxId));
         }
     }
 }

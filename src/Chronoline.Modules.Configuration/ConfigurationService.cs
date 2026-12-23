@@ -49,6 +49,22 @@ public sealed class ConfigurationService(
         return ToDto(type);
     }
 
+    public async Task<EventTypeDto?> UpdateEventTypeAsync(Guid id, UpdateEventTypeRequest request, CancellationToken ct = default)
+    {
+        var type = await db.EventTypes
+            .Include(x => x.Destinations)
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (type is null) return null;
+
+        if (request.Description is not null)
+            type.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        if (request.IsActive is { } isActive)
+            type.IsActive = isActive;
+
+        await db.SaveChangesAsync(ct);
+        return ToDto(type);
+    }
+
     public async Task<bool> DeleteEventTypeAsync(Guid id, CancellationToken ct = default)
     {
         var type = await db.EventTypes.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -94,6 +110,76 @@ public sealed class ConfigurationService(
             CreatedAt = clock.UtcNow
         };
         db.Destinations.Add(destination);
+        await db.SaveChangesAsync(ct);
+        return ToDto(destination);
+    }
+
+    public async Task<DestinationDto?> UpdateDestinationAsync(Guid destinationId, UpdateDestinationRequest request, CancellationToken ct = default)
+    {
+        var destination = await db.Destinations.FirstOrDefaultAsync(x => x.Id == destinationId, ct);
+        if (destination is null) return null;
+
+        if (request.Name is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.Name);
+            destination.Name = request.Name.Trim();
+        }
+
+        if (request.IsActive is { } isActive)
+            destination.IsActive = isActive;
+
+        if (destination.Kind == DestinationKind.Broker)
+        {
+            if (request.Broker is { } broker)
+                destination.Broker = broker;
+            if (request.Exchange is not null)
+                destination.Exchange = string.IsNullOrWhiteSpace(request.Exchange) ? null : request.Exchange.Trim();
+            if (request.RoutingKey is not null)
+            {
+                if (string.IsNullOrWhiteSpace(request.RoutingKey))
+                    throw new ArgumentException("Broker destinations require a routing key.", nameof(request));
+                destination.RoutingKey = request.RoutingKey.Trim();
+            }
+        }
+        else if (destination.Kind == DestinationKind.Callback)
+        {
+            if (request.Url is not null)
+            {
+                CallbackUrlGuard.ValidateUrl(request.Url, callbackSecurity.Value.AllowPrivateCallbackAddresses);
+                destination.Url = request.Url.Trim();
+            }
+
+            if (request.HttpMethod is not null)
+            {
+                destination.HttpMethod = string.IsNullOrWhiteSpace(request.HttpMethod)
+                    ? "POST"
+                    : request.HttpMethod.Trim().ToUpperInvariant();
+            }
+
+            if (request.ClearHeaders)
+                destination.HeadersJson = null;
+            else if (request.Headers is not null)
+                destination.HeadersJson = request.Headers.Count > 0 ? JsonSerializer.Serialize(request.Headers) : null;
+
+            if (request.ClearAuthHeader)
+            {
+                destination.AuthHeaderName = null;
+                destination.AuthHeaderValue = null;
+            }
+            else
+            {
+                if (request.AuthHeaderName is not null)
+                    destination.AuthHeaderName = string.IsNullOrWhiteSpace(request.AuthHeaderName) ? null : request.AuthHeaderName.Trim();
+                if (!string.IsNullOrWhiteSpace(request.AuthHeaderValue))
+                    destination.AuthHeaderValue = secretProtector.Protect(request.AuthHeaderValue);
+            }
+        }
+
+        if (request.MaxAttempts is { } maxAttempts)
+            destination.MaxAttempts = Math.Clamp(maxAttempts, 1, 20);
+        if (request.InitialRetryDelaySeconds is { } initialDelay)
+            destination.InitialRetryDelaySeconds = Math.Clamp(initialDelay, 1, 3600);
+
         await db.SaveChangesAsync(ct);
         return ToDto(destination);
     }

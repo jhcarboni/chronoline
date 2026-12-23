@@ -71,7 +71,7 @@ Key design points:
   the worst time to process one batch) is reclaimable, which recovers work
   from crashed instances. Running several host instances against the same
   database is therefore safe.
-- **Ops dashboard** (`/ops` in the admin, "Operações"): outbox counts by
+- **Ops dashboard** (`/ops` in the admin, "Operations"): outbox counts by
   status, oldest pending age, throughput (last hour/24h), average attempts,
   recent errors (filterable by destination/kind) and the dead-letter queue
   with detail (payload + attempt history), **requeue** and **discard**
@@ -136,9 +136,9 @@ curl http://localhost:5000/api/timeline/orders/123
 | `GET` | `/api/timeline/{domain}/{externalId}` | `timeline:read` | Timeline with dispatch attempts |
 | `GET` | `/api/events/{id}` | `timeline:read` | Single event with dispatch attempts |
 | `GET/POST` | `/api/configuration/event-types` | `admin` | List / create event types |
-| `GET/DELETE` | `/api/configuration/event-types/{id}` | `admin` | Get / delete an event type |
+| `GET/PATCH/DELETE` | `/api/configuration/event-types/{id}` | `admin` | Get / update (or pause/resume) / delete an event type |
 | `POST` | `/api/configuration/event-types/{id}/destinations` | `admin` | Add a destination |
-| `DELETE` | `/api/configuration/destinations/{id}` | `admin` | Delete a destination |
+| `PATCH/DELETE` | `/api/configuration/destinations/{id}` | `admin` | Update (or pause/resume) / delete a destination |
 | `GET/POST` | `/api/configuration/api-keys` | `admin` | List / create scoped API keys |
 | `POST` | `/api/configuration/api-keys/{id}/revoke` | `admin` | Revoke an API key |
 | `GET` | `/api/ops/outbox/stats` | `admin` | Outbox health (counts, oldest pending, throughput) |
@@ -147,7 +147,8 @@ curl http://localhost:5000/api/timeline/orders/123
 | `GET` | `/api/ops/dead-letters/{outboxId}` | `admin` | Dead letter detail: payload + attempts |
 | `POST` | `/api/ops/dead-letters/{outboxId}/requeue` | `admin` | Requeue a dead letter (409 if not Failed) |
 | `POST` | `/api/ops/dead-letters/{outboxId}/discard` | `admin` | Discard a dead letter (409 if not Failed) |
-| `GET` | `/health` | anonymous | Health check |
+| `GET` | `/health` · `/health/live` | anonymous | Liveness probe (JSON) |
+| `GET` | `/health/ready` | anonymous | Readiness probe checking PostgreSQL & RabbitMQ (JSON, 503 if unhealthy) |
 
 The `admin` scope (or an authorized OIDC admin session cookie) grants access to all API routes.
 
@@ -157,6 +158,12 @@ The `admin` scope (or an authorized OIDC admin session cookie) grants access to 
 - **OIDC Admin UI**: configure `Security:Oidc` (`Enabled=true`, `Authority`, `ClientId`, optional `ClientSecret` and `RequiredRole`) for Keycloak, Auth0, Microsoft Entra ID, etc. (PKCE enabled; Keycloak `realm_access.roles` is unpacked automatically). In production (`Security:RequireAuthentication=true`), the admin UI fails closed until OIDC is enabled. In `Development` (`appsettings.Development.json`), `Security:RequireAuthentication` defaults to `false` for frictionless local runs.
 - **Callback secret encryption**: `AuthHeaderValue` is encrypted at rest using ASP.NET Core Data Protection (`Security:DataProtectionKeysPath` recommended for persistent/multi-replica deployments) and is never copied into `ingestion."Outbox"`; credentials are resolved by `DestinationId` at dispatch time.
 - **SSRF protection**: when `Dispatch:AllowPrivateCallbackAddresses` is `false` (production default), private, loopback, CGNAT, link-local (including `169.254.169.254`), IPv6 ULA/link-local, and IPv4-mapped IPv6 addresses are blocked at both destination creation and TCP connect time (with HTTP redirects disabled). `appsettings.Development.json` sets it to `true` for local testing.
+
+## Observability & Retention
+
+- **Health probes**: `/health/live` (process liveness) and `/health/ready` (PostgreSQL connectivity + RabbitMQ TCP reachability, configurable via `HealthChecks:CheckRabbitMq` and `HealthChecks:TimeoutSeconds`).
+- **Metrics**: OpenTelemetry-compatible `System.Diagnostics.Metrics` emitted under meter `Chronoline` (`chronoline.events.ingested`, `chronoline.dispatch.attempts`, `chronoline.dispatch.duration`, `chronoline.dlq.actions`, `chronoline.retention.purged`) — observable via `dotnet-counters` or any OpenTelemetry exporter.
+- **Retention cleanup**: opt-in background worker (`Retention:Enabled`, default `false`) that purges aged `Completed` and `Discarded` outbox rows and old dispatch attempt records in bounded batches (`Retention:BatchSize`). Timeline events (`ingestion."Events"`) and active/dead-letter (`Pending`, `Processing`, `Failed`) outbox rows are never purged.
 
 ## Configuration
 
@@ -175,6 +182,9 @@ for local development only):
 - `Dispatch:*` — outbox poll interval, batch size, callback timeout,
   claim visibility timeout, max degree of parallelism per batch,
   `AllowPrivateCallbackAddresses`, optional stable instance id
+- `Retention:*` — `Enabled` (default `false`), `CompletedOutboxRetentionDays`,
+  `DiscardedOutboxRetentionDays`, `DispatchAttemptsRetentionDays`, `IntervalMinutes`, `BatchSize`
+- `HealthChecks:*` — `CheckRabbitMq` (default `true`), `TimeoutSeconds` (default `3`)
 
 ### Database migrations
 

@@ -47,12 +47,18 @@ else
             <div class="row" style="align-items:center">
                 <div>
                     <strong>@type.Domain</strong> / <strong>@type.Name</strong>
+                    <span class="badge @(type.IsActive ? "badge-ok" : "badge-pending")" style="margin-left:.4rem">
+                        @(type.IsActive ? "Active" : "Paused")
+                    </span>
                     @if (!string.IsNullOrWhiteSpace(type.Description))
                     {
                         <div class="muted">@type.Description</div>
                     }
                 </div>
-                <div style="flex:0">
+                <div style="flex:0;white-space:nowrap;display:flex;gap:.4rem">
+                    <button class="secondary" style="margin-top:0;padding:.3rem .7rem" @onclick="() => ToggleEventTypeAsync(type)">
+                        @(type.IsActive ? "Pause" : "Resume")
+                    </button>
                     <button class="danger" @onclick="() => DeleteEventTypeAsync(type.Id)">Delete</button>
                 </div>
             </div>
@@ -65,13 +71,19 @@ else
             {
                 <table>
                     <thead>
-                        <tr><th>Destination</th><th>Kind</th><th>Target</th><th>Retry</th><th></th></tr>
+                        <tr><th>Destination</th><th>Kind</th><th>Target</th><th>Retry</th><th>Status</th><th></th></tr>
                     </thead>
                     <tbody>
                         @foreach (var d in type.Destinations)
                         {
                             <tr>
-                                <td>@d.Name</td>
+                                <td>
+                                    @d.Name
+                                    @if (d.HasAuthHeaderValue)
+                                    {
+                                        <span class="badge" style="margin-left:.25rem" title="Authenticated callback">auth</span>
+                                    }
+                                </td>
                                 <td><span class="badge">@d.Kind</span></td>
                                 <td>
                                     @if (d.Kind == DestinationKind.Broker)
@@ -83,65 +95,48 @@ else
                                         <code>@d.HttpMethod @d.Url</code>
                                     }
                                 </td>
-                                <td>@d.MaxAttempts attempt(s)</td>
+                                <td>@d.MaxAttempts × (@d.InitialRetryDelaySeconds s)</td>
                                 <td>
+                                    <span class="badge @(d.IsActive ? "badge-ok" : "badge-pending")">
+                                        @(d.IsActive ? "Active" : "Paused")
+                                    </span>
+                                </td>
+                                <td style="white-space:nowrap">
+                                    <button class="secondary" style="margin-top:0;padding:.25rem .6rem" @onclick="() => ToggleDestinationAsync(d)">
+                                        @(d.IsActive ? "Pause" : "Resume")
+                                    </button>
+                                    <button class="secondary" style="margin-top:0;padding:.25rem .6rem" @onclick="() => StartEdit(type.Id, d.Id)">
+                                        Edit
+                                    </button>
                                     <button class="danger" @onclick="() => DeleteDestinationAsync(d.Id)">Delete</button>
                                 </td>
                             </tr>
+                            @if (_editingDestinationId == d.Id)
+                            {
+                                <tr>
+                                    <td colspan="6">
+                                        <DestinationForm EventTypeId="type.Id"
+                                                         Existing="d"
+                                                         OnSaved="HandleDestinationSavedAsync"
+                                                         OnCancel="CloseForms" />
+                                    </td>
+                                </tr>
+                            }
                         }
                     </tbody>
                 </table>
             }
 
-            <h3>Add destination</h3>
-            <div class="row">
-                <div>
-                    <label>Name</label>
-                    <input @bind="_destinationName" placeholder="billing-queue" />
-                </div>
-                <div>
-                    <label>Kind</label>
-                    <select @bind="_destinationKind">
-                        <option value="@DestinationKind.Broker">Broker (RabbitMQ)</option>
-                        <option value="@DestinationKind.Callback">HTTP callback</option>
-                    </select>
-                </div>
-                <div>
-                    <label>Max attempts</label>
-                    <input type="number" min="1" max="20" @bind="_maxAttempts" />
-                </div>
-            </div>
-            @if (_destinationKind == DestinationKind.Broker)
+            @if (_addingForEventTypeId == type.Id)
             {
-                <div class="row">
-                    <div>
-                        <label>Exchange (empty = default)</label>
-                        <input @bind="_exchange" placeholder="chronoline.events" />
-                    </div>
-                    <div>
-                        <label>Routing key</label>
-                        <input @bind="_routingKey" placeholder="orders.order.paid" />
-                    </div>
-                </div>
+                <DestinationForm EventTypeId="type.Id"
+                                 OnSaved="HandleDestinationSavedAsync"
+                                 OnCancel="CloseForms" />
             }
             else
             {
-                <div class="row">
-                    <div>
-                        <label>Callback URL</label>
-                        <input @bind="_url" placeholder="https://example.com/hooks/order-paid" />
-                    </div>
-                    <div>
-                        <label>Auth header name (optional)</label>
-                        <input @bind="_authHeaderName" placeholder="Authorization" />
-                    </div>
-                    <div>
-                        <label>Auth header value (optional)</label>
-                        <input type="password" @bind="_authHeaderValue" placeholder="Bearer …" />
-                    </div>
-                </div>
+                <button class="secondary" @onclick="() => StartAdd(type.Id)">+ Add destination</button>
             }
-            <button class="secondary" @onclick="() => AddDestinationAsync(type.Id)">Add destination</button>
         </div>
     }
 }
@@ -154,20 +149,36 @@ else
     private string _newName = string.Empty;
     private string? _newDescription;
 
-    private string _destinationName = string.Empty;
-    private DestinationKind _destinationKind = DestinationKind.Broker;
-    private int _maxAttempts = 5;
-    private string? _exchange;
-    private string? _routingKey;
-    private string? _url;
-    private string? _authHeaderName;
-    private string? _authHeaderValue;
+    private Guid? _addingForEventTypeId;
+    private Guid? _editingDestinationId;
 
     protected override Task OnInitializedAsync() => ReloadAsync();
 
-    private async Task ReloadAsync()
-    {
+    private async Task ReloadAsync() =>
         _eventTypes = await Configuration.ListEventTypesAsync();
+
+    private void StartAdd(Guid eventTypeId)
+    {
+        _editingDestinationId = null;
+        _addingForEventTypeId = eventTypeId;
+    }
+
+    private void StartEdit(Guid eventTypeId, Guid destinationId)
+    {
+        _addingForEventTypeId = null;
+        _editingDestinationId = _editingDestinationId == destinationId ? null : destinationId;
+    }
+
+    private void CloseForms()
+    {
+        _addingForEventTypeId = null;
+        _editingDestinationId = null;
+    }
+
+    private async Task HandleDestinationSavedAsync()
+    {
+        CloseForms();
+        await ReloadAsync();
     }
 
     private async Task CreateEventTypeAsync()
@@ -186,42 +197,30 @@ else
         }
     }
 
+    private async Task ToggleEventTypeAsync(EventTypeDto type)
+    {
+        _error = null;
+        await Configuration.UpdateEventTypeAsync(type.Id, new UpdateEventTypeRequest(IsActive: !type.IsActive));
+        await ReloadAsync();
+    }
+
     private async Task DeleteEventTypeAsync(Guid id)
     {
         await Configuration.DeleteEventTypeAsync(id);
         await ReloadAsync();
     }
 
-    private async Task AddDestinationAsync(Guid eventTypeId)
+    private async Task ToggleDestinationAsync(DestinationDto destination)
     {
         _error = null;
-        try
-        {
-            var request = new CreateDestinationRequest(
-                Name: _destinationName,
-                Kind: _destinationKind,
-                Broker: _destinationKind == DestinationKind.Broker ? BrokerKind.RabbitMq : null,
-                Exchange: _exchange,
-                RoutingKey: _routingKey,
-                Url: _url,
-                HttpMethod: "POST",
-                Headers: null,
-                AuthHeaderName: _authHeaderName,
-                AuthHeaderValue: _authHeaderValue,
-                MaxAttempts: _maxAttempts);
-            await Configuration.AddDestinationAsync(eventTypeId, request);
-            _destinationName = string.Empty;
-            _exchange = _routingKey = _url = _authHeaderName = _authHeaderValue = null;
-            await ReloadAsync();
-        }
-        catch (Exception ex)
-        {
-            _error = ex.Message;
-        }
+        await Configuration.UpdateDestinationAsync(destination.Id, new UpdateDestinationRequest(IsActive: !destination.IsActive));
+        await ReloadAsync();
     }
 
     private async Task DeleteDestinationAsync(Guid destinationId)
     {
+        if (_editingDestinationId == destinationId)
+            _editingDestinationId = null;
         await Configuration.DeleteDestinationAsync(destinationId);
         await ReloadAsync();
     }

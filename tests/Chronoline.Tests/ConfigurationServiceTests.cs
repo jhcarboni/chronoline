@@ -188,4 +188,75 @@ public class ConfigurationServiceTests
         Assert.Empty(await service.GetDestinationsAsync("orders", "order.paid"));
         Assert.Null(await service.GetAuthHeaderAsync(d1.Id));
     }
+
+    [Fact]
+    public async Task UpdateEventType_and_UpdateDestination_support_toggle_edit_secret_rotation_and_validation()
+    {
+        var (db, service) = CreateService(allowPrivateCallbackAddresses: false);
+        await using var _ = db;
+
+        Assert.Null(await service.UpdateEventTypeAsync(Guid.NewGuid(), new UpdateEventTypeRequest(IsActive: false)));
+        Assert.Null(await service.UpdateDestinationAsync(Guid.NewGuid(), new UpdateDestinationRequest(IsActive: false)));
+
+        var type = await service.CreateEventTypeAsync(new CreateEventTypeRequest("orders", "order.updated", "Old"));
+        var pausedType = await service.UpdateEventTypeAsync(type.Id, new UpdateEventTypeRequest(Description: "New desc", IsActive: false));
+        Assert.NotNull(pausedType);
+        Assert.False(pausedType.IsActive);
+        Assert.Equal("New desc", pausedType.Description);
+
+        await service.UpdateEventTypeAsync(type.Id, new UpdateEventTypeRequest(IsActive: true));
+
+        var hook = await service.AddDestinationAsync(type.Id, new CreateDestinationRequest(
+            "erp-hook", DestinationKind.Callback, null, null, null,
+            "https://hooks.example.com/v1", "POST",
+            new Dictionary<string, string> { ["X-Env"] = "prod" },
+            "Authorization", "Bearer initial-secret",
+            MaxAttempts: 5, InitialRetryDelaySeconds: 10));
+
+        // Partial update (URL + pause) preserves existing auth secret.
+        var edited = await service.UpdateDestinationAsync(hook!.Id, new UpdateDestinationRequest(
+            Name: "erp-hook-v2",
+            IsActive: false,
+            Url: "https://hooks.example.com/v2",
+            HttpMethod: "patch",
+            MaxAttempts: 8,
+            InitialRetryDelaySeconds: 20));
+        Assert.NotNull(edited);
+        Assert.Equal("erp-hook-v2", edited.Name);
+        Assert.False(edited.IsActive);
+        Assert.Equal("PATCH", edited.HttpMethod);
+        Assert.Equal("https://hooks.example.com/v2", edited.Url);
+        Assert.Equal(8, edited.MaxAttempts);
+        Assert.Equal(20, edited.InitialRetryDelaySeconds);
+        Assert.True(edited.HasAuthHeaderValue);
+        Assert.Equal("Bearer initial-secret", (await service.GetAuthHeaderAsync(hook.Id))?.Value);
+
+        // Rotate secret and clear custom headers.
+        var rotated = await service.UpdateDestinationAsync(hook.Id, new UpdateDestinationRequest(
+            ClearHeaders: true,
+            AuthHeaderValue: "Bearer rotated-secret"));
+        Assert.NotNull(rotated);
+        Assert.Null(rotated.Headers);
+        Assert.Equal("Bearer rotated-secret", (await service.GetAuthHeaderAsync(hook.Id))?.Value);
+
+        // Clear auth header.
+        var cleared = await service.UpdateDestinationAsync(hook.Id, new UpdateDestinationRequest(ClearAuthHeader: true));
+        Assert.NotNull(cleared);
+        Assert.False(cleared.HasAuthHeaderValue);
+        Assert.Null(await service.GetAuthHeaderAsync(hook.Id));
+
+        // SSRF check enforced on URL update.
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.UpdateDestinationAsync(hook.Id, new UpdateDestinationRequest(Url: "http://169.254.169.254/meta")));
+
+        // Broker validation enforced on routing key update.
+        var broker = await service.AddDestinationAsync(type.Id, new CreateDestinationRequest(
+            "q", DestinationKind.Broker, BrokerKind.RabbitMq, "ex1", "rk1", null, null, null, null, null));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.UpdateDestinationAsync(broker!.Id, new UpdateDestinationRequest(RoutingKey: "  ")));
+        var updatedBroker = await service.UpdateDestinationAsync(broker!.Id, new UpdateDestinationRequest(
+            Exchange: "ex2", RoutingKey: "rk2"));
+        Assert.Equal("ex2", updatedBroker!.Exchange);
+        Assert.Equal("rk2", updatedBroker.RoutingKey);
+    }
 }

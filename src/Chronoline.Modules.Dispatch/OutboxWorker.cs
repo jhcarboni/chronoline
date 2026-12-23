@@ -165,6 +165,7 @@ public sealed class OutboxWorker(
 
         if (success)
         {
+            ChronolineMetrics.RecordDispatchAttempt(destination.Name, destination.Kind.ToString(), "success", stopwatch.Elapsed.TotalMilliseconds);
             LogIfClaimLost(await outbox.MarkCompletedAsync(item.Id, _instanceId, ct), item);
             logger.LogInformation(
                 "Dispatched event {EventId} to {Destination} on attempt {Attempt}",
@@ -172,6 +173,7 @@ public sealed class OutboxWorker(
         }
         else if (retryable && RetryPolicy.CanRetry(attemptNumber, destination.MaxAttempts))
         {
+            ChronolineMetrics.RecordDispatchAttempt(destination.Name, destination.Kind.ToString(), "retry", stopwatch.Elapsed.TotalMilliseconds);
             var delay = RetryPolicy.ComputeDelay(attemptNumber, destination.InitialRetryDelaySeconds);
             LogIfClaimLost(await outbox.MarkRetryAsync(item.Id, _instanceId, clock.UtcNow + delay, error ?? "Dispatch failed.", ct), item);
             logger.LogWarning(
@@ -180,6 +182,7 @@ public sealed class OutboxWorker(
         }
         else
         {
+            ChronolineMetrics.RecordDispatchAttempt(destination.Name, destination.Kind.ToString(), "failed", stopwatch.Elapsed.TotalMilliseconds);
             LogIfClaimLost(await outbox.MarkFailedAsync(item.Id, _instanceId, error ?? "Dispatch failed.", ct), item);
             logger.LogError(
                 "Dispatch of event {EventId} to {Destination} failed permanently after {Attempt} attempt(s): {Error}",

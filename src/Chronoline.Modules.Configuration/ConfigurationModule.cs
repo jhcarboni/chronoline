@@ -53,6 +53,10 @@ public static class ConfigurationModule
             }
         });
 
+        group.MapPatch("/event-types/{id:guid}",
+            async (Guid id, UpdateEventTypeRequest request, IConfigurationService service, CancellationToken ct) =>
+                await service.UpdateEventTypeAsync(id, request, ct) is { } dto ? Results.Ok(dto) : Results.NotFound());
+
         group.MapDelete("/event-types/{id:guid}", async (Guid id, IConfigurationService service, CancellationToken ct) =>
             await service.DeleteEventTypeAsync(id, ct) ? Results.NoContent() : Results.NotFound());
 
@@ -63,6 +67,20 @@ public static class ConfigurationModule
                 {
                     var dto = await service.AddDestinationAsync(id, request, ct);
                     return dto is null ? Results.NotFound() : Results.Created($"/api/configuration/destinations/{dto.Id}", dto);
+                }
+                catch (ArgumentException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+            });
+
+        group.MapPatch("/destinations/{id:guid}",
+            async (Guid id, UpdateDestinationRequest request, IConfigurationService service, CancellationToken ct) =>
+            {
+                try
+                {
+                    var dto = await service.UpdateDestinationAsync(id, request, ct);
+                    return dto is null ? Results.NotFound() : Results.Ok(dto);
                 }
                 catch (ArgumentException ex)
                 {

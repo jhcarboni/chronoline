@@ -11,7 +11,7 @@ public sealed class IngestionService(
     IngestionDbContext db,
     IConfigurationService configuration,
     IClock clock,
-    ILogger<IngestionService> logger) : IEventIngestionService, IEventQuery, IOutboxStore, IOutboxOpsStore
+    ILogger<IngestionService> logger) : IEventIngestionService, IEventQuery, IOutboxStore, IOutboxOpsStore, IOutboxRetentionStore
 {
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -35,6 +35,7 @@ public sealed class IngestionService(
                 .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
+                ChronolineMetrics.RecordEventIngested(domain, eventType, replayed: true);
                 logger.LogInformation(
                     "Idempotent replay for key {IdempotencyKey}; returning event {EventId}",
                     idempotencyKey, existing.Id);
@@ -89,6 +90,7 @@ public sealed class IngestionService(
                 .FirstOrDefaultAsync(x => x.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
+                ChronolineMetrics.RecordEventIngested(domain, eventType, replayed: true);
                 logger.LogInformation(
                     "Concurrent idempotent replay for key {IdempotencyKey}; returning event {EventId}",
                     idempotencyKey, existing.Id);
@@ -98,6 +100,7 @@ public sealed class IngestionService(
             throw;
         }
 
+        ChronolineMetrics.RecordEventIngested(domain, eventType, replayed: false);
         logger.LogInformation(
             "Registered event {EventId} {Domain}/{EventType} for external id {ExternalId}; {DestinationCount} destination(s) queued",
             record.Id, domain, eventType, record.ExternalId, destinations.Count);
@@ -406,6 +409,44 @@ public sealed class IngestionService(
                     x.LastError, x.CreatedAt, x.CompletedAt);
             })
             .ToList();
+    }
+
+    public async Task<int> PurgeAsync(
+        DateTimeOffset? completedBefore,
+        DateTimeOffset? discardedBefore,
+        int batchSize,
+        CancellationToken ct = default)
+    {
+        if (completedBefore is null && discardedBefore is null)
+            return 0;
+
+        var limit = Math.Clamp(batchSize, 1, 10_000);
+        var query = db.Outbox.AsNoTracking().Where(x =>
+            (completedBefore != null
+             && x.Status == OutboxStatus.Completed
+             && x.CompletedAt != null
+             && x.CompletedAt < completedBefore)
+            || (discardedBefore != null
+                && x.Status == OutboxStatus.Discarded
+                && ((x.CompletedAt != null && x.CompletedAt < discardedBefore)
+                    || (x.CompletedAt == null && x.CreatedAt < discardedBefore))));
+
+        var ids = await query
+            .OrderBy(x => x.CompletedAt)
+            .Select(x => x.Id)
+            .Take(limit)
+            .ToListAsync(ct);
+
+        if (ids.Count == 0)
+            return 0;
+
+        if (IsNpgsql)
+            return await db.Outbox.Where(x => ids.Contains(x.Id)).ExecuteDeleteAsync(ct);
+
+        var entities = await db.Outbox.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+        db.Outbox.RemoveRange(entities);
+        await db.SaveChangesAsync(ct);
+        return entities.Count;
     }
 
     private bool IsNpgsql =>

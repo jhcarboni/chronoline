@@ -74,7 +74,10 @@ public sealed class OpsService(
     {
         var done = await outboxOps.RequeueDeadLetterAsync(outboxId, ct);
         if (done)
+        {
+            Chronoline.SharedKernel.ChronolineMetrics.RecordDlqAction("requeue");
             logger.LogInformation("Dead letter {OutboxId} requeued from ops dashboard", outboxId);
+        }
         return done;
     }
 
@@ -82,7 +85,10 @@ public sealed class OpsService(
     {
         var done = await outboxOps.DiscardDeadLetterAsync(outboxId, ct);
         if (done)
+        {
+            Chronoline.SharedKernel.ChronolineMetrics.RecordDlqAction("discard");
             logger.LogInformation("Dead letter {OutboxId} discarded from ops dashboard", outboxId);
+        }
         return done;
     }
 }

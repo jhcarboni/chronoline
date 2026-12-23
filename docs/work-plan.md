@@ -2,8 +2,8 @@
 
 Este documento registra as oportunidades identificadas na análise do repositório organizadas em **5 trilhas priorizadas** (do maior retorno imediato / redução de risco até evoluções estruturais de produção).
 
-- **Trilhas 1, 2, 3 e 4**: concluídas.
-- **Trilha 5**: registrada para continuidade futura.
+- **Trilhas 1, 2, 3, 4 e 5 (5.1–5.4 + retenção)**: concluídas.
+- **Roadmap futuro de produto**: novos brokers (Kafka/SQS/Service Bus) e templates/transformação de payload por destino.
 
 ---
 
@@ -14,8 +14,8 @@ Este documento registra as oportunidades identificadas na análise do repositór
 | **1. Confiabilidade & Bugs Sutis** | Corrigir race conditions, bugs de concorrência no Blazor/EF e vazamento de conexão RabbitMQ | Alto | Baixo | **Concluída** |
 | **2. Banco de Dados & Migrations** | EF Core Migrations por módulo + índices faltantes para o dashboard de Ops | Alto | Médio | **Concluída** |
 | **3. Segurança & Proteção de Dados** | Proteção de segredos (`AuthHeaderValue`), API Keys na ingestão, OIDC no Admin e proteção SSRF | Alto | Médio–Alto | **Concluída** |
-| **4. Qualidade & Cobertura de Testes** | Testes unitários completos, testes HTTP (`WebApplicationFactory`) e integração com PostgreSQL 17 real (Testcontainers) | Alto | Médio | **Concluída** *(80,5% backend / 64,1% total)* |
-| **5. UX Admin, Operação & Extensibilidade** | Correção do formulário de destinos, padronização de idioma, edição/toggle de ativos, healthchecks reais e novos recursos | Médio | Baixo–Alto | **Pendente** |
+| **4. Qualidade & Cobertura de Testes** | Testes unitários completos, testes HTTP (`WebApplicationFactory`) e integração com PostgreSQL 17 real (Testcontainers) | Alto | Médio | **Concluída** *(108 testes passando)* |
+| **5. UX Admin, Operação & Retenção** | Formulário isolado de destinos, UI 100% em inglês, edição/`Pause`/`Resume`, health checks reais, métricas e retenção configurável | Médio | Médio | **Concluída** |
 
 ---
 
@@ -46,43 +46,22 @@ Este documento registra as oportunidades identificadas na análise do repositór
 
 ## Trilha 4 — Qualidade e Cobertura de Testes ✅
 
-- [x] **4.1 Suítes unitárias e HTTP completas (`tests/Chronoline.Tests`)** — Adicionadas [`ConfigurationServiceTests.cs`](../tests/Chronoline.Tests/ConfigurationServiceTests.cs), [`CallbackExecutorTests.cs`](../tests/Chronoline.Tests/CallbackExecutorTests.cs), [`OpsAndTimelineServiceTests.cs`](../tests/Chronoline.Tests/OpsAndTimelineServiceTests.cs), [`ApiEndpointsTests.cs`](../tests/Chronoline.Tests/ApiEndpointsTests.cs) (`WebApplicationFactory<Program>`) e expansão de [`OutboxWorkerTests.cs`](../tests/Chronoline.Tests/OutboxWorkerTests.cs) (101 testes).
-- [x] **4.2 Testes de integração com PostgreSQL 17 real (`tests/Chronoline.IntegrationTests`)** — Projeto dedicado com Testcontainers validando migrations por schema, índices Ops/DLQ, claim multi-instância com `FOR UPDATE SKIP LOCKED`, race condition real de `Idempotency-Key` (`23505`) e caminhos `ExecuteUpdateAsync` de DLQ e `ApiKeyService` (4 testes).
+- [x] **4.1 Suítes unitárias e HTTP completas (`tests/Chronoline.Tests`)** — Adicionadas [`ConfigurationServiceTests.cs`](../tests/Chronoline.Tests/ConfigurationServiceTests.cs), [`CallbackExecutorTests.cs`](../tests/Chronoline.Tests/CallbackExecutorTests.cs), [`OpsAndTimelineServiceTests.cs`](../tests/Chronoline.Tests/OpsAndTimelineServiceTests.cs), [`RetentionCleanupWorkerTests.cs`](../tests/Chronoline.Tests/RetentionCleanupWorkerTests.cs), [`ApiEndpointsTests.cs`](../tests/Chronoline.Tests/ApiEndpointsTests.cs) (`WebApplicationFactory<Program>`) e expansão de [`OutboxWorkerTests.cs`](../tests/Chronoline.Tests/OutboxWorkerTests.cs) (104 testes).
+- [x] **4.2 Testes de integração com PostgreSQL 17 real (`tests/Chronoline.IntegrationTests`)** — Projeto dedicado com Testcontainers validando migrations por schema, índices Ops/DLQ, claim multi-instância com `FOR UPDATE SKIP LOCKED`, race condition real de `Idempotency-Key` (`23505`), `ExecuteUpdateAsync` (DLQ/API keys) e `ExecuteDeleteAsync` (retenção) (4 testes).
 
 ---
 
-## Trilha 5 — UX Admin, Operação e Evoluções Funcionais
+## Trilha 5 — UX Admin, Operação e Evoluções Funcionais ✅
 
-### 5.1 Correção de estado compartilhado no formulário de destinos
-- **Onde**: [`EventTypes.razor`](../src/Chronoline.Host/Components/Pages/EventTypes.razor)
-- **Problema**: Todos os cards de `EventType` compartilham as mesmas variáveis (`_destinationName`, `_url`, etc.). Digitar em um card preenche todos os outros ao mesmo tempo.
-- **Proposta**: Extrair um subcomponente `<DestinationForm EventTypeId="..." OnCreated="..." />` ou manter um dicionário de estado por `EventTypeId` (ou expandir o formulário sob demanda).
+- [x] **5.1 Formulário isolado de destinos** — Extraído [`DestinationForm.razor`](../src/Chronoline.Host/Components/DestinationForm.razor) com estado isolado por card/destino, suportando criação e edição completas (`HttpMethod`, headers customizados, `InitialRetryDelaySeconds` e rotação/remoção de `AuthHeaderValue`).
+- [x] **5.2 Padronização de idioma da UI (Inglês)** — Toda a interface administrativa ([`MainLayout.razor`](../src/Chronoline.Host/Components/Layout/MainLayout.razor), [`Ops.razor`](../src/Chronoline.Host/Components/Pages/Ops.razor) e demais páginas) unificada em inglês.
+- [x] **5.3 Gestão completa de Configuração (`IsActive` e Edição)** — Adicionados `PATCH /api/configuration/event-types/{id}` e `PATCH /api/configuration/destinations/{id}` em [`ConfigurationService.cs`](../src/Chronoline.Modules.Configuration/ConfigurationService.cs) e botões `Pause`/`Resume` + `Edit` em [`EventTypes.razor`](../src/Chronoline.Host/Components/Pages/EventTypes.razor).
+- [x] **5.4 Observabilidade e Health Checks reais** — Adicionados `/health/live` e `/health/ready` (PostgreSQL + RabbitMQ em JSON, 503 quando indisponível) em [`HealthCheckExtensions.cs`](../src/Chronoline.Host/Health/HealthCheckExtensions.cs) e métricas `System.Diagnostics.Metrics` (`Meter("Chronoline")`) em [`ChronolineMetrics.cs`](../src/Chronoline.SharedKernel/ChronolineMetrics.cs).
+- [x] **5.5 Política de retenção / limpeza configurável** — Adicionados `IOutboxRetentionStore` e [`RetentionCleanupWorker.cs`](../src/Chronoline.Modules.Dispatch/RetentionCleanupWorker.cs) (opt-in via `Retention:Enabled`) com deleção em lotes limitados de `Outbox` concluída/descartada e `Attempts` antigos, preservando timeline e DLQ ativa.
 
-### 5.2 Padronização de idioma da UI
-- **Onde**: [`MainLayout.razor`](../src/Chronoline.Host/Components/Layout/MainLayout.razor), [`Home.razor`](../src/Chronoline.Host/Components/Pages/Home.razor), [`EventTypes.razor`](../src/Chronoline.Host/Components/Pages/EventTypes.razor), [`Timeline.razor`](../src/Chronoline.Host/Components/Pages/Timeline.razor), [`Ops.razor`](../src/Chronoline.Host/Components/Pages/Ops.razor)
-- **Problema**: Parte da interface está em inglês e a página de Operações está em português.
-- **Proposta**: Unificar 100% em um único idioma (inglês ou português, a definir).
+---
 
-### 5.3 Completar gestão de Configuração (`IsActive` e Edição)
-- **Onde**: `ConfigurationService`, `ConfigurationModule`, `EventTypes.razor`
-- **Problema**: Tanto `EventType` quanto `Destination` possuem `IsActive`, mas não existe endpoint nem botão na UI para ativar/desativar ou editar um destino (ex.: atualizar URL, headers, retry ou pausar um destino com falha sem apagá-lo).
-- **Proposta**: Adicionar `PATCH`/`PUT` para editar e alternar `IsActive` em `EventType` e `Destination`, além de suporte na UI (incluindo configurar `HttpMethod`, `Headers` customizados e `InitialRetryDelaySeconds`).
+## Roadmap futuro de produto (próximos passos opcionais)
 
-### 5.4 Observabilidade e Health Checks reais
-- **Onde**: [`Program.cs`](../src/Chronoline.Host/Program.cs)
-- **Problema**: `/health` sempre retorna `200 OK` mesmo se o PostgreSQL ou RabbitMQ estiverem fora.
-- **Proposta**: Separar `/health/live` (liveness) e `/health/ready` (readiness checando PostgreSQL e, opcionalmente, RabbitMQ) + métricas OpenTelemetry básicas (eventos ingeridos, taxa de sucesso/falha de dispatch, lag da outbox).
-
-### 5.5 Roadmap de produto (médio prazo)
 - **Novos brokers** atrás de `IMessageBroker` (Kafka, Amazon SQS, Azure Service Bus).
 - **Transformação/templates de payload** por destino (ex.: Scriban/Liquid ou envelope padrão com metadados do evento).
-- **Política de retenção / limpeza** de `Outbox` concluída/descartada e `Attempts` antigos.
-
----
-
-## Decisões em aberto para as próximas trilhas
-
-1. **Segredos (`AuthHeaderValue`)**: Opção A (criptografado no snapshot) ou Opção B (resolvido por `DestinationId` no disparo)?
-2. **Idioma da UI**: Padronizar toda a interface administrativa em **inglês** ou em **português**?
-3. **Autenticação**: API Keys simples via config/banco + login local no Blazor, ou integração com IdP/OIDC?
-4. **Testes de integração**: Usar **Testcontainers** com PostgreSQL real em projeto/categoria separada?

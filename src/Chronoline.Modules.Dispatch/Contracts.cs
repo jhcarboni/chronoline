@@ -70,6 +70,31 @@ public sealed class DispatchOptions
     public bool AllowPrivateCallbackAddresses { get; set; }
 }
 
+public sealed class RetentionOptions
+{
+    public const string SectionName = "Retention";
+
+    /// <summary>Opt-in background cleanup of finished outbox rows and old dispatch attempts.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Delete Completed outbox rows older than this many days (0 disables).</summary>
+    public int CompletedOutboxRetentionDays { get; set; } = 30;
+
+    /// <summary>Delete Discarded outbox rows older than this many days (0 disables).</summary>
+    public int DiscardedOutboxRetentionDays { get; set; } = 30;
+
+    /// <summary>Delete dispatch attempt history rows older than this many days (0 disables).</summary>
+    public int DispatchAttemptsRetentionDays { get; set; } = 90;
+
+    /// <summary>Interval between cleanup runs in minutes.</summary>
+    public int IntervalMinutes { get; set; } = 60;
+
+    /// <summary>Maximum rows deleted per batch to avoid long table locks.</summary>
+    public int BatchSize { get; set; } = 1000;
+}
+
+public sealed record RetentionCleanupResult(int OutboxRowsDeleted, int AttemptRowsDeleted);
+
 /// <summary>One failed dispatch attempt, for the ops error list.</summary>
 public sealed record OpsErrorDto(
     Guid AttemptId,

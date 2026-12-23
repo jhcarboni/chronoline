@@ -21,6 +21,7 @@ public static class DispatchModule
 
         services.Configure<RabbitMqOptions>(configuration.GetSection(RabbitMqOptions.SectionName));
         services.Configure<DispatchOptions>(configuration.GetSection(DispatchOptions.SectionName));
+        services.Configure<RetentionOptions>(configuration.GetSection(RetentionOptions.SectionName));
 
         services.AddHttpClient(CallbackExecutor.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(sp =>
@@ -30,6 +31,7 @@ public static class DispatchModule
         services.AddScoped<IAttemptQuery, AttemptQuery>();
         services.AddScoped<IOpsService, OpsService>();
         services.AddHostedService<OutboxWorker>();
+        services.AddHostedService<RetentionCleanupWorker>();
         return services;
     }
 

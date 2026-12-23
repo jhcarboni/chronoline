@@ -23,9 +23,13 @@ public class IngestionServiceTests
             throw new NotImplementedException();
         public Task<EventTypeDto> CreateEventTypeAsync(CreateEventTypeRequest request, CancellationToken ct = default) =>
             throw new NotImplementedException();
+        public Task<EventTypeDto?> UpdateEventTypeAsync(Guid id, UpdateEventTypeRequest request, CancellationToken ct = default) =>
+            throw new NotImplementedException();
         public Task<bool> DeleteEventTypeAsync(Guid id, CancellationToken ct = default) =>
             throw new NotImplementedException();
         public Task<DestinationDto?> AddDestinationAsync(Guid eventTypeId, CreateDestinationRequest request, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+        public Task<DestinationDto?> UpdateDestinationAsync(Guid destinationId, UpdateDestinationRequest request, CancellationToken ct = default) =>
             throw new NotImplementedException();
         public Task<bool> DeleteDestinationAsync(Guid destinationId, CancellationToken ct = default) =>
             throw new NotImplementedException();

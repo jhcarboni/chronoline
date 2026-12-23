@@ -23,7 +23,7 @@ public class ApiEndpointsTests
 {
     private const string BootstrapAdminKey = "chr_test_bootstrap_admin_key_123456";
 
-    private sealed class ChronolineApiFactory : WebApplicationFactory<Program>
+    private sealed class ChronolineApiFactory(bool checkRabbitMq = false, int rabbitPort = 5672) : WebApplicationFactory<Program>
     {
         private readonly string _dbPrefix = Guid.NewGuid().ToString("N");
 
@@ -38,7 +38,11 @@ public class ApiEndpointsTests
                     ["Security:RequireAuthentication"] = "true",
                     ["Security:BootstrapApiKey"] = BootstrapAdminKey,
                     ["Security:Oidc:Enabled"] = "false",
-                    ["Dispatch:AllowPrivateCallbackAddresses"] = "false"
+                    ["Dispatch:AllowPrivateCallbackAddresses"] = "false",
+                    ["HealthChecks:CheckRabbitMq"] = checkRabbitMq ? "true" : "false",
+                    ["HealthChecks:TimeoutSeconds"] = "1",
+                    ["RabbitMq:HostName"] = "127.0.0.1",
+                    ["RabbitMq:Port"] = rabbitPort.ToString()
                 });
             });
 
@@ -48,9 +52,11 @@ public class ApiEndpointsTests
                 ReplaceDbContext<IngestionDbContext>(services, $"{_dbPrefix}-ingestion");
                 ReplaceDbContext<DispatchDbContext>(services, $"{_dbPrefix}-dispatch");
 
-                // Stop the background outbox poller so HTTP tests stay deterministic.
+                // Stop background workers so HTTP tests stay deterministic.
                 var workerDescriptors = services
-                    .Where(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(OutboxWorker))
+                    .Where(d => d.ServiceType == typeof(IHostedService)
+                                && (d.ImplementationType == typeof(OutboxWorker)
+                                    || d.ImplementationType == typeof(RetentionCleanupWorker)))
                     .ToList();
                 foreach (var d in workerDescriptors)
                     services.Remove(d);
@@ -324,5 +330,79 @@ public class ApiEndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(delTypeReq)).StatusCode);
         using var delTypeAgainReq = WithApiKey(HttpMethod.Delete, $"/api/configuration/event-types/{eventType.Id}", BootstrapAdminKey);
         Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(delTypeAgainReq)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_live_and_ready_endpoints_and_patch_configuration_work()
+    {
+        await using var factory = new ChronolineApiFactory(checkRabbitMq: false);
+        using var client = factory.CreateClient();
+
+        // /health/live & /health/ready return structured JSON
+        var liveRes = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, liveRes.StatusCode);
+        var liveJson = await liveRes.Content.ReadAsStringAsync();
+        Assert.Contains("\"Healthy\"", liveJson);
+
+        var readyRes = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, readyRes.StatusCode);
+        var readyJson = await readyRes.Content.ReadAsStringAsync();
+        Assert.Contains("\"postgres\"", readyJson);
+
+        // /health/ready returns 503 when RabbitMQ check is enabled and unreachable
+        await using var badRabbitFactory = new ChronolineApiFactory(checkRabbitMq: true, rabbitPort: 1);
+        using var badRabbitClient = badRabbitFactory.CreateClient();
+        var unhealthyRes = await badRabbitClient.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unhealthyRes.StatusCode);
+        var unhealthyJson = await unhealthyRes.Content.ReadAsStringAsync();
+        Assert.Contains("\"rabbitmq\"", unhealthyJson);
+        Assert.Contains("\"Unhealthy\"", unhealthyJson);
+
+        // PATCH EventType & Destination endpoints
+        using var createTypeReq = WithApiKey(
+            HttpMethod.Post, "/api/configuration/event-types", BootstrapAdminKey,
+            new CreateEventTypeRequest("billing", "invoice.created", "Initial"));
+        var eventType = (await (await client.SendAsync(createTypeReq)).Content.ReadFromJsonAsync<EventTypeDto>())!;
+
+        using var patchTypeReq = WithApiKey(
+            HttpMethod.Patch, $"/api/configuration/event-types/{eventType.Id}", BootstrapAdminKey,
+            new UpdateEventTypeRequest(Description: "Updated", IsActive: false));
+        var patchTypeRes = await client.SendAsync(patchTypeReq);
+        Assert.Equal(HttpStatusCode.OK, patchTypeRes.StatusCode);
+        var patchedType = (await patchTypeRes.Content.ReadFromJsonAsync<EventTypeDto>())!;
+        Assert.False(patchedType.IsActive);
+        Assert.Equal("Updated", patchedType.Description);
+
+        using var patchMissingTypeReq = WithApiKey(
+            HttpMethod.Patch, $"/api/configuration/event-types/{Guid.NewGuid()}", BootstrapAdminKey,
+            new UpdateEventTypeRequest(IsActive: false));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(patchMissingTypeReq)).StatusCode);
+
+        using var createDestReq = WithApiKey(
+            HttpMethod.Post, $"/api/configuration/event-types/{eventType.Id}/destinations", BootstrapAdminKey,
+            new CreateDestinationRequest("inv-hook", DestinationKind.Callback, null, null, null, "https://hooks.example.com/inv", "POST", null, null, null));
+        var dest = (await (await client.SendAsync(createDestReq)).Content.ReadFromJsonAsync<DestinationDto>())!;
+
+        using var patchDestReq = WithApiKey(
+            HttpMethod.Patch, $"/api/configuration/destinations/{dest.Id}", BootstrapAdminKey,
+            new UpdateDestinationRequest(Name: "inv-hook-v2", IsActive: false, HttpMethod: "PUT"));
+        var patchDestRes = await client.SendAsync(patchDestReq);
+        Assert.Equal(HttpStatusCode.OK, patchDestRes.StatusCode);
+        var patchedDest = (await patchDestRes.Content.ReadFromJsonAsync<DestinationDto>())!;
+        Assert.Equal("inv-hook-v2", patchedDest.Name);
+        Assert.False(patchedDest.IsActive);
+        Assert.Equal("PUT", patchedDest.HttpMethod);
+
+        // SSRF blocked on PATCH -> 400
+        using var ssrfPatchReq = WithApiKey(
+            HttpMethod.Patch, $"/api/configuration/destinations/{dest.Id}", BootstrapAdminKey,
+            new UpdateDestinationRequest(Url: "http://127.0.0.1/internal"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(ssrfPatchReq)).StatusCode);
+
+        // Missing destination -> 404
+        using var missingPatchReq = WithApiKey(
+            HttpMethod.Patch, $"/api/configuration/destinations/{Guid.NewGuid()}", BootstrapAdminKey,
+            new UpdateDestinationRequest(IsActive: false));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(missingPatchReq)).StatusCode);
     }
 }

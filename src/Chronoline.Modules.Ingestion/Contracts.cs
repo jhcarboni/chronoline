@@ -141,3 +141,18 @@ public interface IOutboxOpsStore
     /// <summary>Failed -&gt; Discarded. Returns false if not currently Failed.</summary>
     Task<bool> DiscardDeadLetterAsync(Guid outboxId, CancellationToken ct = default);
 }
+
+/// <summary>Bounded-batch cleanup contract for Completed and Discarded outbox rows.</summary>
+public interface IOutboxRetentionStore
+{
+    /// <summary>
+    /// Deletes up to <paramref name="batchSize"/> Completed or Discarded outbox rows
+    /// older than their respective cutoffs. Pending, Processing, and Failed (DLQ)
+    /// rows are never deleted.
+    /// </summary>
+    Task<int> PurgeAsync(
+        DateTimeOffset? completedBefore,
+        DateTimeOffset? discardedBefore,
+        int batchSize,
+        CancellationToken ct = default);
+}
