@@ -1,13 +1,18 @@
 @using System.Net.Http
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.AspNetCore.Components.Routing
 @using Microsoft.AspNetCore.Components.Web
 @using static Microsoft.AspNetCore.Components.Web.RenderMode
 @using Microsoft.AspNetCore.Components.Web.Virtualization
+@using Microsoft.Extensions.Options
 @using Microsoft.JSInterop
 @using Chronoline.Host
 @using Chronoline.Host.Components
 @using Chronoline.Host.Components.Layout
+@using Chronoline.Host.Security
+@using Chronoline.SharedKernel
 @using Chronoline.Modules.Configuration
 @using Chronoline.Modules.Timeline
 @using Chronoline.Modules.Dispatch

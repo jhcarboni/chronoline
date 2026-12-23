@@ -62,6 +62,12 @@ public sealed class DispatchOptions
 
     /// <summary>Maximum number of claimed outbox items dispatched concurrently within a batch.</summary>
     public int MaxDegreeOfParallelism { get; set; } = 4;
+
+    /// <summary>
+    /// When false (default), callback URLs and DNS resolutions pointing to
+    /// private, loopback, or link-local IP ranges are blocked to prevent SSRF.
+    /// </summary>
+    public bool AllowPrivateCallbackAddresses { get; set; }
 }
 
 /// <summary>One failed dispatch attempt, for the ops error list.</summary>

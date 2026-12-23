@@ -1,10 +1,15 @@
 using System.Text.Json;
 using Chronoline.SharedKernel;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Chronoline.Modules.Configuration;
 
-public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock) : IConfigurationService
+public sealed class ConfigurationService(
+    ConfigurationDbContext db,
+    IClock clock,
+    ISecretProtector secretProtector,
+    IOptions<CallbackSecurityOptions> callbackSecurity) : IConfigurationService, IDestinationSecretProvider
 {
     public async Task<IReadOnlyList<EventTypeDto>> ListEventTypesAsync(CancellationToken ct = default)
     {
@@ -58,7 +63,14 @@ public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock
         var type = await db.EventTypes.FirstOrDefaultAsync(x => x.Id == eventTypeId, ct);
         if (type is null) return null;
 
-        Validate(request);
+        Validate(request, callbackSecurity.Value.AllowPrivateCallbackAddresses);
+
+        var authHeaderName = string.IsNullOrWhiteSpace(request.AuthHeaderName)
+            ? null
+            : request.AuthHeaderName.Trim();
+        var protectedAuthValue = string.IsNullOrWhiteSpace(request.AuthHeaderValue)
+            ? null
+            : secretProtector.Protect(request.AuthHeaderValue);
 
         var destination = new Destination
         {
@@ -75,8 +87,8 @@ public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock
                 ? (string.IsNullOrWhiteSpace(request.HttpMethod) ? "POST" : request.HttpMethod.ToUpperInvariant())
                 : null,
             HeadersJson = request.Headers is { Count: > 0 } ? JsonSerializer.Serialize(request.Headers) : null,
-            AuthHeaderName = request.AuthHeaderName,
-            AuthHeaderValue = request.AuthHeaderValue,
+            AuthHeaderName = authHeaderName,
+            AuthHeaderValue = protectedAuthValue,
             MaxAttempts = Math.Clamp(request.MaxAttempts, 1, 20),
             InitialRetryDelaySeconds = Math.Clamp(request.InitialRetryDelaySeconds, 1, 3600),
             CreatedAt = clock.UtcNow
@@ -109,7 +121,25 @@ public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock
         return destinations.Select(ToSnapshot).ToList();
     }
 
-    private static void Validate(CreateDestinationRequest request)
+    public async Task<DestinationAuthHeader?> GetAuthHeaderAsync(Guid destinationId, CancellationToken ct = default)
+    {
+        var row = await db.Destinations
+            .AsNoTracking()
+            .Where(x => x.Id == destinationId)
+            .Select(x => new { x.AuthHeaderName, x.AuthHeaderValue })
+            .FirstOrDefaultAsync(ct);
+
+        if (row is null
+            || string.IsNullOrWhiteSpace(row.AuthHeaderName)
+            || string.IsNullOrWhiteSpace(row.AuthHeaderValue))
+        {
+            return null;
+        }
+
+        return new DestinationAuthHeader(row.AuthHeaderName, secretProtector.Unprotect(row.AuthHeaderValue));
+    }
+
+    private static void Validate(CreateDestinationRequest request, bool allowPrivateCallbackAddresses)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Name);
         switch (request.Kind)
@@ -119,9 +149,7 @@ public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock
                     throw new ArgumentException("Broker destinations require a routing key.", nameof(request));
                 break;
             case DestinationKind.Callback:
-                if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri)
-                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                    throw new ArgumentException("Callback destinations require an absolute http(s) URL.", nameof(request));
+                CallbackUrlGuard.ValidateUrl(request.Url, allowPrivateCallbackAddresses);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(request), request.Kind, "Unknown destination kind.");
@@ -139,8 +167,9 @@ public sealed class ConfigurationService(ConfigurationDbContext db, IClock clock
 
     private static DestinationSnapshot ToSnapshot(Destination d) => new(
         d.Id, d.Name, d.Kind, d.Broker, d.Exchange, d.RoutingKey, d.Url, d.HttpMethod,
-        ParseHeaders(d.HeadersJson), d.AuthHeaderName, d.AuthHeaderValue,
-        d.MaxAttempts, d.InitialRetryDelaySeconds);
+        ParseHeaders(d.HeadersJson), d.AuthHeaderName,
+        d.MaxAttempts, d.InitialRetryDelaySeconds,
+        HasAuthHeader: !string.IsNullOrWhiteSpace(d.AuthHeaderName) && !string.IsNullOrEmpty(d.AuthHeaderValue));
 
     private static IReadOnlyDictionary<string, string>? ParseHeaders(string? json) =>
         string.IsNullOrWhiteSpace(json)

@@ -130,34 +130,51 @@ curl http://localhost:5000/api/timeline/orders/123
 
 ## API summary
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `POST` | `/api/events` | Register an event (optional `Idempotency-Key` header) |
-| `GET` | `/api/timeline/{domain}/{externalId}` | Timeline with dispatch attempts |
-| `GET` | `/api/events/{id}` | Single event with dispatch attempts |
-| `GET/POST` | `/api/configuration/event-types` | List / create event types |
-| `GET/DELETE` | `/api/configuration/event-types/{id}` | Get / delete an event type |
-| `POST` | `/api/configuration/event-types/{id}/destinations` | Add a destination |
-| `DELETE` | `/api/configuration/destinations/{id}` | Delete a destination |
-| `GET` | `/api/ops/outbox/stats` | Outbox health (counts, oldest pending, throughput) |
-| `GET` | `/api/ops/errors?take=&destination=&kind=` | Recent failed attempts |
-| `GET` | `/api/ops/dead-letters` | Dead letters (retries exhausted) |
-| `GET` | `/api/ops/dead-letters/{outboxId}` | Dead letter detail: payload + attempts |
-| `POST` | `/api/ops/dead-letters/{outboxId}/requeue` | Requeue a dead letter (409 if not Failed) |
-| `POST` | `/api/ops/dead-letters/{outboxId}/discard` | Discard a dead letter (409 if not Failed) |
-| `GET` | `/health` | Health check |
+| Method | Route | Required Scope | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/events` | `events:write` | Register an event (optional `Idempotency-Key` header) |
+| `GET` | `/api/timeline/{domain}/{externalId}` | `timeline:read` | Timeline with dispatch attempts |
+| `GET` | `/api/events/{id}` | `timeline:read` | Single event with dispatch attempts |
+| `GET/POST` | `/api/configuration/event-types` | `admin` | List / create event types |
+| `GET/DELETE` | `/api/configuration/event-types/{id}` | `admin` | Get / delete an event type |
+| `POST` | `/api/configuration/event-types/{id}/destinations` | `admin` | Add a destination |
+| `DELETE` | `/api/configuration/destinations/{id}` | `admin` | Delete a destination |
+| `GET/POST` | `/api/configuration/api-keys` | `admin` | List / create scoped API keys |
+| `POST` | `/api/configuration/api-keys/{id}/revoke` | `admin` | Revoke an API key |
+| `GET` | `/api/ops/outbox/stats` | `admin` | Outbox health (counts, oldest pending, throughput) |
+| `GET` | `/api/ops/errors?take=&destination=&kind=` | `admin` | Recent failed attempts |
+| `GET` | `/api/ops/dead-letters` | `admin` | Dead letters (retries exhausted) |
+| `GET` | `/api/ops/dead-letters/{outboxId}` | `admin` | Dead letter detail: payload + attempts |
+| `POST` | `/api/ops/dead-letters/{outboxId}/requeue` | `admin` | Requeue a dead letter (409 if not Failed) |
+| `POST` | `/api/ops/dead-letters/{outboxId}/discard` | `admin` | Discard a dead letter (409 if not Failed) |
+| `GET` | `/health` | anonymous | Health check |
+
+The `admin` scope (or an authorized OIDC admin session cookie) grants access to all API routes.
+
+## Security
+
+- **API Keys**: send via `X-Api-Key: <key>` or `Authorization: Bearer <key>`. Keys are stored as SHA-256 hashes in `configuration."ApiKeys"` with fine-grained scopes (`events:write`, `timeline:read`, `admin`), optional expiration, and revocation via `/api-keys` or `/api/configuration/api-keys`. Set `Security__BootstrapApiKey` to idempotently seed an initial `admin` key on startup.
+- **OIDC Admin UI**: configure `Security:Oidc` (`Enabled=true`, `Authority`, `ClientId`, optional `ClientSecret` and `RequiredRole`) for Keycloak, Auth0, Microsoft Entra ID, etc. (PKCE enabled; Keycloak `realm_access.roles` is unpacked automatically). In production (`Security:RequireAuthentication=true`), the admin UI fails closed until OIDC is enabled. In `Development` (`appsettings.Development.json`), `Security:RequireAuthentication` defaults to `false` for frictionless local runs.
+- **Callback secret encryption**: `AuthHeaderValue` is encrypted at rest using ASP.NET Core Data Protection (`Security:DataProtectionKeysPath` recommended for persistent/multi-replica deployments) and is never copied into `ingestion."Outbox"`; credentials are resolved by `DestinationId` at dispatch time.
+- **SSRF protection**: when `Dispatch:AllowPrivateCallbackAddresses` is `false` (production default), private, loopback, CGNAT, link-local (including `169.254.169.254`), IPv6 ULA/link-local, and IPv4-mapped IPv6 addresses are blocked at both destination creation and TCP connect time (with HTTP redirects disabled). `appsettings.Development.json` sets it to `true` for local testing.
 
 ## Configuration
 
 `src/Chronoline.Host/appsettings.json` (override with environment variables
-in real deployments):
+in real deployments; `appsettings.Development.json` relaxes auth and SSRF
+for local development only):
 
 - `ConnectionStrings:Chronoline` — PostgreSQL connection string
 - `Database:AutoMigrate` — apply EF Core migrations on startup (default `true`;
   set to `false` if running migrations out-of-band in production)
+- `Security:RequireAuthentication` — enforce API Key / OIDC auth (default `true` in `appsettings.json`)
+- `Security:BootstrapApiKey` — optional initial `admin` API key seeded idempotently on startup
+- `Security:DataProtectionKeysPath` — optional persistent directory for Data Protection keys
+- `Security:Oidc:*` — `Enabled`, `Authority`, `ClientId`, `ClientSecret`, `Scopes`, `RequiredRole`, `RoleClaimType`, `RequireHttpsMetadata`
 - `RabbitMq:*` — broker host, port, credentials, virtual host
 - `Dispatch:*` — outbox poll interval, batch size, callback timeout,
-  claim visibility timeout, max degree of parallelism per batch, optional stable instance id
+  claim visibility timeout, max degree of parallelism per batch,
+  `AllowPrivateCallbackAddresses`, optional stable instance id
 
 ### Database migrations
 
@@ -190,15 +207,14 @@ dotnet test
 
 Unit tests cover retry classification/backoff, idempotent ingestion (including
 concurrent unique-index conflict recovery), outbox queueing per destination,
-claim ownership/stale-claim reclaim, dead-letter requeue/discard semantics, and
-parallel outbox batch dispatch. The `SKIP LOCKED` claim SQL itself needs a real
-PostgreSQL to exercise end-to-end (the in-memory provider uses a fallback path
-with the same semantics).
+claim ownership/stale-claim reclaim, dead-letter requeue/discard semantics,
+parallel outbox batch dispatch, callback secret encryption/dispatch resolution,
+SSRF URL/IP/DNS-rebinding guards, hashed API keys, and OIDC/scope authorization.
+The `SKIP LOCKED` claim SQL itself needs a real PostgreSQL to exercise end-to-end
+(the in-memory provider uses a fallback path with the same semantics).
 
 ## TODOs / known limitations
 
-- **Authentication/authorization**: none yet — do not expose publicly.
-  Planned: API keys for ingestion, admin login for Blazor.
 - **More brokers**: Kafka/SQS implementations behind `IMessageBroker`.
 - **Payload transformation/templates** per destination: payloads are
   dispatched as received for now.

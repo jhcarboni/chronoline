@@ -1,3 +1,4 @@
+using Chronoline.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -47,7 +48,9 @@ public static class IngestionModule
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
-        }).WithTags("Ingestion");
+        })
+        .WithTags("Ingestion")
+        .RequireAuthorization(SecurityPolicies.EventsWrite);
 
         return app;
     }

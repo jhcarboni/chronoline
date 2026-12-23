@@ -1,0 +1,52 @@
+@inject NavigationManager Navigation
+@inject IOptions<SecurityOptions> Security
+@inject AuthenticationStateProvider AuthStateProvider
+
+@if (_authenticatedButForbidden)
+{
+    <h1>Access denied</h1>
+    <div class="card">
+        <p class="bad">Your account is signed in, but does not have the required role to access Chronoline admin.</p>
+        <form method="post" action="/auth/logout">
+            <AntiforgeryToken />
+            <button type="submit" class="secondary">Sign out</button>
+        </form>
+    </div>
+}
+else if (!Security.Value.Oidc.Enabled)
+{
+    <h1>Authentication required</h1>
+    <div class="card">
+        <p class="bad">
+            Admin UI authentication is required, but OpenID Connect (OIDC) is not configured.
+        </p>
+        <p class="muted">
+            Configure <code>Security:Oidc</code> (<code>Enabled=true</code>, <code>Authority</code>, <code>ClientId</code>)
+            for production, or set <code>Security:RequireAuthentication=false</code> in local development only.
+        </p>
+    </div>
+}
+else
+{
+    <p class="muted">Redirecting to sign in…</p>
+}
+
+@code {
+    private bool _authenticatedButForbidden;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Security.Value.Oidc.Enabled)
+            return;
+
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            _authenticatedButForbidden = true;
+            return;
+        }
+
+        var relative = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+        Navigation.NavigateTo($"/auth/login?returnUrl={Uri.EscapeDataString(relative)}", forceLoad: true);
+    }
+}

@@ -7,6 +7,7 @@ public sealed class ConfigurationDbContext(DbContextOptions<ConfigurationDbConte
 {
     public DbSet<EventType> EventTypes => Set<EventType>();
     public DbSet<Destination> Destinations => Set<Destination>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -29,6 +30,17 @@ public sealed class ConfigurationDbContext(DbContextOptions<ConfigurationDbConte
             e.HasKey(x => x.Id);
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.HeadersJson).HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<ApiKey>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.KeyPrefix).HasMaxLength(32).IsRequired();
+            e.Property(x => x.KeyHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Scopes).HasMaxLength(500).IsRequired();
+            e.HasIndex(x => x.KeyHash).IsUnique();
+            e.HasIndex(x => x.KeyPrefix);
         });
     }
 }

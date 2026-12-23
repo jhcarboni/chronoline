@@ -2,8 +2,8 @@
 
 Este documento registra as oportunidades identificadas na análise do repositório organizadas em **5 trilhas priorizadas** (do maior retorno imediato / redução de risco até evoluções estruturais de produção).
 
-- **Trilhas 1 e 2**: concluídas.
-- **Trilhas 3, 4 e 5**: registradas para continuidade futura.
+- **Trilhas 1, 2 e 3**: concluídas.
+- **Trilhas 4 e 5**: registradas para continuidade futura.
 
 ---
 
@@ -13,8 +13,8 @@ Este documento registra as oportunidades identificadas na análise do repositór
 | --- | --- | --- | --- | --- |
 | **1. Confiabilidade & Bugs Sutis** | Corrigir race conditions, bugs de concorrência no Blazor/EF e vazamento de conexão RabbitMQ | Alto | Baixo | **Concluída** |
 | **2. Banco de Dados & Migrations** | EF Core Migrations por módulo + índices faltantes para o dashboard de Ops | Alto | Médio | **Concluída** |
-| **3. Segurança & Proteção de Dados** | Proteção de segredos (`AuthHeaderValue`), API Keys na ingestão e proteção da UI/APIs | Alto | Médio–Alto | **Pendente** |
-| **4. Qualidade & Cobertura de Testes** | Testes unitários dos módulos sem cobertura + testes de integração com PostgreSQL real (`SKIP LOCKED`) | Alto | Médio | **Parcial** *(testes de race condition e `OutboxWorker` adicionados; falta ampliar módulos e integração Postgres)* |
+| **3. Segurança & Proteção de Dados** | Proteção de segredos (`AuthHeaderValue`), API Keys na ingestão, OIDC no Admin e proteção SSRF | Alto | Médio–Alto | **Concluída** |
+| **4. Qualidade & Cobertura de Testes** | Testes unitários dos módulos sem cobertura + testes de integração com PostgreSQL real (`SKIP LOCKED`) | Alto | Médio | **Parcial** *(testes de race condition, `OutboxWorker`, `ApiKeyService`, SSRF e segurança adicionados; falta ampliar `OpsService`/`TimelineService` e integração Postgres)* |
 | **5. UX Admin, Operação & Extensibilidade** | Correção do formulário de destinos, padronização de idioma, edição/toggle de ativos, healthchecks reais e novos recursos | Médio | Baixo–Alto | **Pendente** |
 
 ---
@@ -35,22 +35,12 @@ Este documento registra as oportunidades identificadas na análise do repositór
 
 ---
 
-## Trilha 3 — Segurança e Proteção de Dados
+## Trilha 3 — Segurança e Proteção de Dados ✅
 
-### 3.1 Proteção de segredos de callback (`AuthHeaderValue`)
-- **Onde**: [`ConfigurationService.cs`](../src/Chronoline.Modules.Configuration/ConfigurationService.cs), [`IngestionService.cs`](../src/Chronoline.Modules.Ingestion/IngestionService.cs)
-- **Problema**: `AuthHeaderValue` (tokens Bearer, API keys de terceiros) é armazenado em texto claro em `configuration."Destinations"` **e copiado em texto claro para cada linha da `ingestion."Outbox"`** (que permanece gravada mesmo após concluída/descartada).
-- **Proposta (duas opções a decidir)**:
-  - **Opção A**: Criptografar `AuthHeaderValue` em repouso usando ASP.NET Core **Data Protection** (ou chave simétrica configurável) ao salvar e ao serializar o snapshot, descriptografando apenas dentro do `CallbackExecutor` no momento do envio.
-  - **Opção B**: Não copiar `AuthHeaderValue` no snapshot da outbox (ou mascarar/limpar `DestinationSnapshotJson` ao finalizar), resolvendo a credencial por referência (`DestinationId`) no momento do disparo — mantendo o resto do snapshot imutável. *(Permite rotacionar tokens também para retries em voo.)*
-
-### 3.2 Autenticação e Autorização (API + Admin)
-- **Onde**: [`Program.cs`](../src/Chronoline.Host/Program.cs), endpoints dos módulos e Blazor Admin
-- **Problema**: Hoje todas as rotas (`/api/events`, `/api/configuration/*`, `/api/ops/*` e a UI) estão abertas.
-- **Proposta**:
-  - **API de Ingestão / Timeline**: Autenticação via **API Key** (header `X-Api-Key` ou `Authorization: Bearer`) com chaves armazenadas via hash (ex.: SHA-256 + prefixo identificador) e escopos (`events:write`, `timeline:read`, `admin`).
-  - **Blazor Admin + APIs de Config/Ops**: Login administrativo (Cookie auth com credencial configurável ou OIDC/JWT conforme cenário de hospedagem).
-  - **Validação de SSRF em Callback URLs** (opcional, recomendável): opção para bloquear IPs privados/loopback/link-local em URLs de callback em ambientes multi-tenant ou expostos.
+- [x] **3.1 Proteção de segredos de callback (`AuthHeaderValue`)** — Criptografia em repouso via ASP.NET Core Data Protection ([`DataProtectionSecretProtector.cs`](../src/Chronoline.Host/Security/DataProtectionSecretProtector.cs)) em `configuration."Destinations"`, remoção do segredo em texto claro do `DestinationSnapshot` da outbox e resolução sob demanda por `DestinationId` via `IDestinationSecretProvider` no [`CallbackExecutor.cs`](../src/Chronoline.Modules.Dispatch/CallbackExecutor.cs).
+- [x] **3.2 API Keys persistidas com hash SHA-256 e escopos** — Tabela `configuration."ApiKeys"` (migration `AddApiKeys`), [`ApiKeyService.cs`](../src/Chronoline.Modules.Configuration/ApiKeyService.cs) com escopos (`events:write`, `timeline:read`, `admin`), seed idempotente via `Security:BootstrapApiKey`, [`ApiKeyAuthenticationHandler.cs`](../src/Chronoline.Host/Security/ApiKeyAuthenticationHandler.cs), endpoints `/api/configuration/api-keys*` e tela [`ApiKeys.razor`](../src/Chronoline.Host/Components/Pages/ApiKeys.razor).
+- [x] **3.3 Autenticação OIDC para o Blazor Admin** — Integração `Microsoft.AspNetCore.Authentication.OpenIdConnect` + Cookie Auth em [`SecurityExtensions.cs`](../src/Chronoline.Host/Security/SecurityExtensions.cs) (PKCE, suporte a `RequiredRole` e `realm_access.roles` do Keycloak, `/auth/login` e `/auth/logout`, `AuthorizeRouteView` + [`RedirectToLogin.razor`](../src/Chronoline.Host/Components/RedirectToLogin.razor)), fail-closed por padrão em produção e modo dev em `appsettings.Development.json`.
+- [x] **3.4 Proteção contra SSRF nos callbacks HTTP** — [`CallbackUrlGuard.cs`](../src/Chronoline.SharedKernel/CallbackUrlGuard.cs) + `SocketsHttpHandler.ConnectCallback` com bloqueio de IPs privados/loopback/link-local/CGNAT/ULA/IPv4-mapped/NAT64 e `AllowAutoRedirect = false`, controlado por `Dispatch:AllowPrivateCallbackAddresses` (`false` em produção).
 
 ---
 

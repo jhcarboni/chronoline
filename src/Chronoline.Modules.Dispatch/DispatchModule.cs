@@ -1,10 +1,12 @@
 using Chronoline.Modules.Configuration;
+using Chronoline.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Chronoline.Modules.Dispatch;
 
@@ -20,7 +22,9 @@ public static class DispatchModule
         services.Configure<RabbitMqOptions>(configuration.GetSection(RabbitMqOptions.SectionName));
         services.Configure<DispatchOptions>(configuration.GetSection(DispatchOptions.SectionName));
 
-        services.AddHttpClient(CallbackExecutor.HttpClientName);
+        services.AddHttpClient(CallbackExecutor.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(sp =>
+                CallbackExecutor.CreateHttpMessageHandler(sp.GetRequiredService<IOptions<DispatchOptions>>().Value));
         services.AddSingleton<IMessageBroker, RabbitMqMessageBroker>();
         services.AddScoped<CallbackExecutor>();
         services.AddScoped<IAttemptQuery, AttemptQuery>();
@@ -31,7 +35,9 @@ public static class DispatchModule
 
     public static IEndpointRouteBuilder MapDispatchOpsEndpoints(this IEndpointRouteBuilder app)
     {
-        var ops = app.MapGroup("/api/ops").WithTags("Ops");
+        var ops = app.MapGroup("/api/ops")
+            .WithTags("Ops")
+            .RequireAuthorization(SecurityPolicies.Admin);
 
         ops.MapGet("/outbox/stats", (IOpsService service, CancellationToken ct) =>
             service.GetOutboxStatsAsync(ct));

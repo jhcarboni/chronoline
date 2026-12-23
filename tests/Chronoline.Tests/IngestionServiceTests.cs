@@ -53,12 +53,12 @@ public class IngestionServiceTests
 
     private static DestinationSnapshot BrokerDestination() => new(
         Guid.NewGuid(), "billing-queue", DestinationKind.Broker, BrokerKind.RabbitMq,
-        "chronoline.events", "orders.order.paid", null, null, null, null, null,
+        "chronoline.events", "orders.order.paid", null, null, null, null,
         MaxAttempts: 5, InitialRetryDelaySeconds: 5);
 
     private static DestinationSnapshot CallbackDestination() => new(
         Guid.NewGuid(), "erp-webhook", DestinationKind.Callback, null,
-        null, null, "https://example.com/hook", "POST", null, null, null,
+        null, null, "https://example.com/hook", "POST", null, null,
         MaxAttempts: 3, InitialRetryDelaySeconds: 5);
 
     [Fact]

@@ -1,3 +1,4 @@
+using Chronoline.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -15,13 +16,19 @@ public static class ConfigurationModule
             options.UseNpgsql(
                 configuration.GetConnectionString("Chronoline"),
                 npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "configuration")));
-        services.AddScoped<IConfigurationService, ConfigurationService>();
+        services.Configure<CallbackSecurityOptions>(configuration.GetSection(CallbackSecurityOptions.SectionName));
+        services.AddScoped<ConfigurationService>();
+        services.AddScoped<IConfigurationService>(sp => sp.GetRequiredService<ConfigurationService>());
+        services.AddScoped<IDestinationSecretProvider>(sp => sp.GetRequiredService<ConfigurationService>());
+        services.AddScoped<IApiKeyService, ApiKeyService>();
         return services;
     }
 
     public static IEndpointRouteBuilder MapConfigurationEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/configuration").WithTags("Configuration");
+        var group = app.MapGroup("/api/configuration")
+            .WithTags("Configuration")
+            .RequireAuthorization(SecurityPolicies.Admin);
 
         group.MapGet("/event-types", async (IConfigurationService service, CancellationToken ct) =>
             Results.Ok(await service.ListEventTypesAsync(ct)));
@@ -65,6 +72,25 @@ public static class ConfigurationModule
 
         group.MapDelete("/destinations/{id:guid}", async (Guid id, IConfigurationService service, CancellationToken ct) =>
             await service.DeleteDestinationAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+
+        group.MapGet("/api-keys", async (IApiKeyService service, CancellationToken ct) =>
+            Results.Ok(await service.ListAsync(ct)));
+
+        group.MapPost("/api-keys", async (CreateApiKeyRequest request, IApiKeyService service, CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await service.CreateAsync(request, ct);
+                return Results.Created($"/api/configuration/api-keys/{created.Key.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        group.MapPost("/api-keys/{id:guid}/revoke", async (Guid id, IApiKeyService service, CancellationToken ct) =>
+            await service.RevokeAsync(id, ct) ? Results.Ok(new { status = "revoked" }) : Results.NotFound());
 
         return app;
     }

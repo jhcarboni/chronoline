@@ -38,3 +38,17 @@ public sealed class Destination
 
     public DateTimeOffset CreatedAt { get; set; }
 }
+
+public sealed class ApiKey
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string KeyPrefix { get; set; } = string.Empty;
+    public string KeyHash { get; set; } = string.Empty;
+    public string Scopes { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public DateTimeOffset? LastUsedAt { get; set; }
+}

@@ -14,5 +14,6 @@
     <ProjectReference Include="..\..\src\Chronoline.Modules.Configuration\Chronoline.Modules.Configuration.csproj" />
     <ProjectReference Include="..\..\src\Chronoline.Modules.Ingestion\Chronoline.Modules.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\Chronoline.Modules.Dispatch\Chronoline.Modules.Dispatch.csproj" />
+    <ProjectReference Include="..\..\src\Chronoline.Host\Chronoline.Host.csproj" />
   </ItemGroup>
 </Project>

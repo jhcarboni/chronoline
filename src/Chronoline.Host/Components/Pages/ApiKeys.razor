@@ -1,0 +1,173 @@
+@page "/api-keys"
+@attribute [Authorize(Policy = SecurityPolicies.AdminUi)]
+@rendermode InteractiveServer
+@inject IApiKeyService ApiKeyService
+
+<PageTitle>API Keys — Chronoline</PageTitle>
+
+<h1>API Keys</h1>
+
+@if (_error is not null)
+{
+    <div class="card bad">@_error</div>
+}
+
+@if (_createdKey is not null)
+{
+    <div class="card" style="border-color: var(--ok)">
+        <h2 class="ok">API key created — copy it now</h2>
+        <p class="muted">
+            This plaintext key is shown <strong>only once</strong>. Only its SHA-256 hash is stored in Chronoline.
+        </p>
+        <pre>@_createdKey.PlaintextKey</pre>
+        <p class="muted">
+            Send it as <code>X-Api-Key: @_createdKey.PlaintextKey</code> or <code>Authorization: Bearer @_createdKey.PlaintextKey</code>.
+        </p>
+        <button class="secondary" @onclick="() => _createdKey = null">Dismiss</button>
+    </div>
+}
+
+<div class="card">
+    <h2>New API key</h2>
+    <div class="row">
+        <div>
+            <label>Name</label>
+            <input @bind="_name" placeholder="orders-service" />
+        </div>
+        <div>
+            <label>Expires in days (optional)</label>
+            <input type="number" min="1" max="3650" @bind="_expiresInDays" placeholder="Never" />
+        </div>
+    </div>
+    <label>Scopes</label>
+    <div class="row" style="align-items:center;margin-top:.3rem">
+        <label style="display:inline-flex;align-items:center;gap:.4rem;margin:0;color:var(--text)">
+            <input type="checkbox" style="width:auto" @bind="_scopeEventsWrite" />
+            <code>@ApiScopes.EventsWrite</code>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:.4rem;margin:0;color:var(--text)">
+            <input type="checkbox" style="width:auto" @bind="_scopeTimelineRead" />
+            <code>@ApiScopes.TimelineRead</code>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:.4rem;margin:0;color:var(--text)">
+            <input type="checkbox" style="width:auto" @bind="_scopeAdmin" />
+            <code>@ApiScopes.Admin</code>
+        </label>
+    </div>
+    <button @onclick="CreateKeyAsync">Create API key</button>
+</div>
+
+<div class="card">
+    <h2>Existing keys</h2>
+    @if (_keys is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (_keys.Count == 0)
+    {
+        <p class="muted">No API keys created yet.</p>
+    }
+    else
+    {
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Prefix</th>
+                    <th>Scopes</th>
+                    <th>Status</th>
+                    <th>Last used</th>
+                    <th>Expires</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var key in _keys)
+                {
+                    var expired = key.ExpiresAt is { } exp && exp <= DateTimeOffset.UtcNow;
+                    var statusText = !key.IsActive ? "Revoked" : expired ? "Expired" : "Active";
+                    var badgeClass = !key.IsActive || expired ? "badge-bad" : "badge-ok";
+                    <tr>
+                        <td>
+                            <strong>@key.Name</strong>
+                            <div class="muted">created @key.CreatedAt.ToString("yyyy-MM-dd")</div>
+                        </td>
+                        <td><code>@key.KeyPrefix…</code></td>
+                        <td>
+                            @foreach (var scope in key.Scopes)
+                            {
+                                <span class="badge" style="margin-right:.25rem">@scope</span>
+                            }
+                        </td>
+                        <td><span class="badge @badgeClass">@statusText</span></td>
+                        <td class="muted">@(key.LastUsedAt?.ToString("yyyy-MM-dd HH:mm") ?? "Never")</td>
+                        <td class="muted">@(key.ExpiresAt?.ToString("yyyy-MM-dd") ?? "Never")</td>
+                        <td style="white-space:nowrap">
+                            @if (key.IsActive)
+                            {
+                                @if (_confirmRevokeId == key.Id)
+                                {
+                                    <button class="danger" @onclick="() => RevokeAsync(key.Id)">Confirm revoke</button>
+                                }
+                                else
+                                {
+                                    <button class="danger" @onclick="() => _confirmRevokeId = key.Id">Revoke</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<ApiKeyDto>? _keys;
+    private CreateApiKeyResult? _createdKey;
+    private Guid? _confirmRevokeId;
+    private string? _error;
+
+    private string _name = string.Empty;
+    private int? _expiresInDays;
+    private bool _scopeEventsWrite = true;
+    private bool _scopeTimelineRead = true;
+    private bool _scopeAdmin;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private async Task ReloadAsync() => _keys = await ApiKeyService.ListAsync();
+
+    private async Task CreateKeyAsync()
+    {
+        _error = null;
+        try
+        {
+            var scopes = new List<string>();
+            if (_scopeEventsWrite) scopes.Add(ApiScopes.EventsWrite);
+            if (_scopeTimelineRead) scopes.Add(ApiScopes.TimelineRead);
+            if (_scopeAdmin) scopes.Add(ApiScopes.Admin);
+
+            DateTimeOffset? expiresAt = _expiresInDays is > 0
+                ? DateTimeOffset.UtcNow.AddDays(_expiresInDays.Value)
+                : null;
+
+            _createdKey = await ApiKeyService.CreateAsync(new CreateApiKeyRequest(_name, scopes, expiresAt));
+            _name = string.Empty;
+            _expiresInDays = null;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task RevokeAsync(Guid id)
+    {
+        _confirmRevokeId = null;
+        _error = null;
+        await ApiKeyService.RevokeAsync(id);
+        await ReloadAsync();
+    }
+}

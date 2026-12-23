@@ -44,7 +44,7 @@ public class OutboxWorkerTests
 
     private static DestinationSnapshot BrokerDestination(string name = "billing-queue", int maxAttempts = 2) => new(
         Guid.NewGuid(), name, DestinationKind.Broker, BrokerKind.RabbitMq,
-        "chronoline.events", "orders.order.paid", null, null, null, null, null,
+        "chronoline.events", "orders.order.paid", null, null, null, null,
         MaxAttempts: maxAttempts, InitialRetryDelaySeconds: 1);
 
     private static ServiceProvider BuildProvider(

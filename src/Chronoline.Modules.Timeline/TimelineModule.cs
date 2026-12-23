@@ -1,5 +1,6 @@
 using Chronoline.Modules.Dispatch;
 using Chronoline.Modules.Ingestion;
+using Chronoline.SharedKernel;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -51,12 +52,14 @@ public static class TimelineModule
         app.MapGet("/api/timeline/{domain}/{externalId}",
             async (string domain, string externalId, ITimelineService service, CancellationToken ct) =>
                 Results.Ok(await service.GetTimelineAsync(domain, externalId, ct: ct)))
-            .WithTags("Timeline");
+            .WithTags("Timeline")
+            .RequireAuthorization(SecurityPolicies.TimelineRead);
 
         app.MapGet("/api/events/{id:guid}",
             async (Guid id, ITimelineService service, CancellationToken ct) =>
                 await service.GetEventAsync(id, ct) is { } entry ? Results.Ok(entry) : Results.NotFound())
-            .WithTags("Timeline");
+            .WithTags("Timeline")
+            .RequireAuthorization(SecurityPolicies.TimelineRead);
 
         return app;
     }

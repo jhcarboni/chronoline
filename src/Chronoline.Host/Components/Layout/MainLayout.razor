@@ -1,13 +1,36 @@
 @inherits LayoutComponentBase
+@inject IOptions<SecurityOptions> Security
 
 <div class="layout">
     <header>
         <a class="brand" href="/">Chronoline</a>
-        <nav>
+        <nav style="flex:1">
             <a href="/event-types">Event types</a>
             <a href="/timeline">Timeline</a>
             <a href="/ops">Operações</a>
+            <a href="/api-keys">API keys</a>
         </nav>
+        <div>
+            @if (!Security.Value.RequireAuthentication)
+            {
+                <span class="badge badge-pending">Auth disabled (dev)</span>
+            }
+            else if (Security.Value.Oidc.Enabled)
+            {
+                <AuthorizeView>
+                    <Authorized>
+                        <form method="post" action="/auth/logout" style="display:inline-flex;align-items:center;gap:.6rem">
+                            <AntiforgeryToken />
+                            <span class="muted">@(context.User.Identity?.Name ?? "Signed in")</span>
+                            <button type="submit" class="secondary" style="margin-top:0;padding:.3rem .7rem">Sign out</button>
+                        </form>
+                    </Authorized>
+                    <NotAuthorized>
+                        <a href="/auth/login">Sign in</a>
+                    </NotAuthorized>
+                </AuthorizeView>
+            }
+        </div>
     </header>
     <main>
         @Body
