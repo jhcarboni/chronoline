@@ -202,16 +202,25 @@ or baseline the `__EFMigrationsHistory` tables per schema.
 ## Tests
 
 ```bash
+# Fast unit + HTTP API tests (no Docker required)
+dotnet test tests/Chronoline.Tests
+
+# Real PostgreSQL 17 integration tests via Testcontainers (requires Docker)
+dotnet test tests/Chronoline.IntegrationTests
+
+# Run everything
 dotnet test
 ```
 
-Unit tests cover retry classification/backoff, idempotent ingestion (including
-concurrent unique-index conflict recovery), outbox queueing per destination,
-claim ownership/stale-claim reclaim, dead-letter requeue/discard semantics,
-parallel outbox batch dispatch, callback secret encryption/dispatch resolution,
-SSRF URL/IP/DNS-rebinding guards, hashed API keys, and OIDC/scope authorization.
-The `SKIP LOCKED` claim SQL itself needs a real PostgreSQL to exercise end-to-end
-(the in-memory provider uses a fallback path with the same semantics).
+- `tests/Chronoline.Tests` covers retry classification/backoff, `ConfigurationService`,
+  `CallbackExecutor`, `OutboxWorker` (parallel batching, retries, lost claims),
+  `OpsService`, `TimelineService`, callback secret encryption/dispatch resolution,
+  SSRF guards, hashed API keys, OIDC/scope policies, and end-to-end HTTP API
+  authorization via `WebApplicationFactory<Program>`.
+- `tests/Chronoline.IntegrationTests` boots a real PostgreSQL 17 container via
+  Testcontainers to verify per-schema EF Core migrations, Ops/DLQ indexes,
+  multi-instance `FOR UPDATE SKIP LOCKED` claiming, concurrent `Idempotency-Key`
+  `23505` conflict recovery, and `ExecuteUpdateAsync` DLQ/API key updates.
 
 ## TODOs / known limitations
 

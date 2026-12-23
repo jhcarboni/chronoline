@@ -9,5 +9,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Chronoline.Tests/Chronoline.Tests.csproj" />
+    <Project Path="tests/Chronoline.IntegrationTests/Chronoline.IntegrationTests.csproj" />
   </Folder>
 </Solution>

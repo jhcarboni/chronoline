@@ -2,8 +2,8 @@
 
 Este documento registra as oportunidades identificadas na análise do repositório organizadas em **5 trilhas priorizadas** (do maior retorno imediato / redução de risco até evoluções estruturais de produção).
 
-- **Trilhas 1, 2 e 3**: concluídas.
-- **Trilhas 4 e 5**: registradas para continuidade futura.
+- **Trilhas 1, 2, 3 e 4**: concluídas.
+- **Trilha 5**: registrada para continuidade futura.
 
 ---
 
@@ -14,7 +14,7 @@ Este documento registra as oportunidades identificadas na análise do repositór
 | **1. Confiabilidade & Bugs Sutis** | Corrigir race conditions, bugs de concorrência no Blazor/EF e vazamento de conexão RabbitMQ | Alto | Baixo | **Concluída** |
 | **2. Banco de Dados & Migrations** | EF Core Migrations por módulo + índices faltantes para o dashboard de Ops | Alto | Médio | **Concluída** |
 | **3. Segurança & Proteção de Dados** | Proteção de segredos (`AuthHeaderValue`), API Keys na ingestão, OIDC no Admin e proteção SSRF | Alto | Médio–Alto | **Concluída** |
-| **4. Qualidade & Cobertura de Testes** | Testes unitários dos módulos sem cobertura + testes de integração com PostgreSQL real (`SKIP LOCKED`) | Alto | Médio | **Parcial** *(testes de race condition, `OutboxWorker`, `ApiKeyService`, SSRF e segurança adicionados; falta ampliar `OpsService`/`TimelineService` e integração Postgres)* |
+| **4. Qualidade & Cobertura de Testes** | Testes unitários completos, testes HTTP (`WebApplicationFactory`) e integração com PostgreSQL 17 real (Testcontainers) | Alto | Médio | **Concluída** *(80,5% backend / 64,1% total)* |
 | **5. UX Admin, Operação & Extensibilidade** | Correção do formulário de destinos, padronização de idioma, edição/toggle de ativos, healthchecks reais e novos recursos | Médio | Baixo–Alto | **Pendente** |
 
 ---
@@ -44,23 +44,10 @@ Este documento registra as oportunidades identificadas na análise do repositór
 
 ---
 
-## Trilha 4 — Qualidade e Cobertura de Testes
+## Trilha 4 — Qualidade e Cobertura de Testes ✅
 
-### 4.1 Ampliar testes unitários
-- **Onde**: `tests/Chronoline.Tests/`
-- **Status atual**: Já cobrimos `RetryPolicy`, `IngestionService` (incluindo race condition de idempotência) e cenários básicos de `OutboxWorker`.
-- **Próximas suítes**:
-  - `ConfigurationService` (validações de Broker/Callback, clamp de `MaxAttempts`/`InitialRetryDelaySeconds`, `GetDestinationsAsync` filtrando inativos, mascaramento de `AuthHeaderValue` no DTO).
-  - `CallbackExecutor` (usando `HttpMessageHandler` fake: 2xx, 4xx não-retryable, 408/429/5xx retryable, timeout, erro de rede, truncamento de body em 8000 chars, headers customizados + auth header).
-  - `OutboxWorker` (retry com backoff e comportamento quando claim é perdido).
-  - `OpsService` e `TimelineService` (filtros de erro, composição de detalhes da DLQ com payload e histórico).
-
-### 4.2 Testes de integração com PostgreSQL real
-- **Problema**: O caminho de produção de `ClaimDueAsync` (`FOR UPDATE SKIP LOCKED`) e `FinalizeClaimAsync` (`ExecuteUpdateAsync`) **não é exercitado** pelo provider `InMemory`.
-- **Proposta**: Adicionar projeto ou categoria de testes de integração usando **Testcontainers (`Testcontainers.PostgreSql`)** (ou connection string de teste) validando:
-  - Migrations aplicando do zero em banco limpo.
-  - Concorrência real de 2 workers simultâneos em `ClaimDueAsync` sem duplicar itens.
-  - Race condition real de `Idempotency-Key` com `Task.WhenAll`.
+- [x] **4.1 Suítes unitárias e HTTP completas (`tests/Chronoline.Tests`)** — Adicionadas [`ConfigurationServiceTests.cs`](../tests/Chronoline.Tests/ConfigurationServiceTests.cs), [`CallbackExecutorTests.cs`](../tests/Chronoline.Tests/CallbackExecutorTests.cs), [`OpsAndTimelineServiceTests.cs`](../tests/Chronoline.Tests/OpsAndTimelineServiceTests.cs), [`ApiEndpointsTests.cs`](../tests/Chronoline.Tests/ApiEndpointsTests.cs) (`WebApplicationFactory<Program>`) e expansão de [`OutboxWorkerTests.cs`](../tests/Chronoline.Tests/OutboxWorkerTests.cs) (101 testes).
+- [x] **4.2 Testes de integração com PostgreSQL 17 real (`tests/Chronoline.IntegrationTests`)** — Projeto dedicado com Testcontainers validando migrations por schema, índices Ops/DLQ, claim multi-instância com `FOR UPDATE SKIP LOCKED`, race condition real de `Idempotency-Key` (`23505`) e caminhos `ExecuteUpdateAsync` de DLQ e `ApiKeyService` (4 testes).
 
 ---
 
